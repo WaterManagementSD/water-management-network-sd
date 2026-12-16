@@ -17,7 +17,7 @@ RUN openssl req -x509 -newkey rsa:2048 -nodes \
     -keyout key.pem -out cert.pem -days 365 \
     -subj "/C=ES/ST=Alicante/L=Alicante/O=WaterManagement/CN=wm_central"
 
-EXPOSE 5000 5001 8081
+EXPOSE 5000 8081
 
 ENV SOCKET_PORT=5000
 ENV REGISTRY_PORT=5001
