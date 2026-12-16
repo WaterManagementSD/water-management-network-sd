@@ -24,6 +24,9 @@ class WM_WS_E:
         self.lock_monitor = threading.RLock()
         self.temporizador_activo = None
         self.clave_simetrica = None
+        self.evento_respuesta_manual = threading.Event()
+        self.ultima_respuesta_manual = None
+        self.manual_req_operator = None
         
     def iniciar(self):
         self.running = True
@@ -92,20 +95,125 @@ class WM_WS_E:
             if self.client_socket:
                 self.client_socket.close()
             self.client_socket = None
+    def alternar_averia(self):
+        if self.estado == "OK":
+            self.estado = "KO"
+            print("\n[ENGINE] ¡Avería detectada (KO)!")
+            if self.is_watering:
+                self.detener_riego(reason="LEAK")
+        else:
+            self.estado = "OK"
+            print("\n[ENGINE] Avería reparada (OK).")
+
+    def mostrar_estado(self):
+        with self.lock_monitor:
+            monitor_txt = "CONECTADO" if self.monitor_disponible else "DESCONECTADO"
+            clave_txt = "ACTIVA" if self.clave_simetrica else "NO DISPONIBLE"
+            riego_txt = "REGANDO" if self.is_watering else "EN REPOSO"
+            print(f"\n--- ESTADO ESTACIÓN {self.ws_id} ---")
+            print(f"Salud (Sensor): {self.estado}")
+            print(f"Monitor:        {monitor_txt}")
+            print(f"Clave Central:  {clave_txt}")
+            print(f"Estado riego:   {riego_txt}")
+            if self.is_watering:
+                print(f"Operario:       {self.operator}")
+                print(f"Caudal:         {self.flow_minutos} L/min")
+                print(f"Acumulado:      {round(self.acummulated_volume, 2)} L")
+            print("--------------------------------")
+
+    def solicitar_riego_manual(self):
+        with self.lock_monitor:
+            if not self.monitor_disponible:
+                print("[ENGINE] Averiada / Monitor desconectado: no se admiten riegos manuales.")
+                return
+            if self.estado != "OK":
+                print("[ENGINE] Estación en avería (KO): repare la fuga antes de regar.")
+                return
+            if not self.clave_simetrica:
+                print("[ENGINE] Estación sin clave simétrica activa. Espere autenticación con WM_Central.")
+                return
+            if self.is_watering:
+                print("[ENGINE] Ya hay un riego en curso en esta estación.")
+                return
+
+        operario = input("ID operario (Enter para 'MANUAL'): ").strip() or "MANUAL"
+        caudal_str = input("Caudal deseado en L/min (Enter para 10.0): ").strip() or "10.0"
+        duracion_str = input("Duración en segundos (0 = indefinido, Enter para 60): ").strip() or "60"
+
+        try:
+            caudal = float(caudal_str)
+            duracion = int(duracion_str)
+            if caudal <= 0 or duracion < 0:
+                raise ValueError
+        except ValueError:
+            print("[ENGINE] Caudal o duración inválidos.")
+            return
+
+        self.ultima_respuesta_manual = None
+        self.manual_req_operator = operario
+        self.evento_respuesta_manual.clear()
+
+        peticion = {
+            "action": "REQUEST",
+            "operator_id": operario,
+            "ws_id": self.ws_id,
+            "duration": duracion,
+            "flow": caudal
+        }
+        self.publicar_cifrado("wm-requests", peticion, flush=True)
+        print(f"[ENGINE {self.ws_id}] Solicitud de riego manual enviada a WM_Central. Esperando...")
+
+        if not self.evento_respuesta_manual.wait(timeout=5.0):
+            print("[ENGINE] Error: Imposible conectar con WM_Central (sin respuesta). Riego no iniciado.")
+            self.manual_req_operator = None
+            return
+
+        resp = self.ultima_respuesta_manual or {}
+        self.manual_req_operator = None
+        if resp.get("status") == "DENIED":
+            print(f"[ENGINE] Riego manual DENEGADO por WM_Central: {resp.get('msg')}")
+        elif resp.get("status") == "APPROVED":
+            print(f"[ENGINE] Riego manual AUTORIZADO: {resp.get('msg')}")
+
+
+    def imprimir_menu(self):
+        print(f"\n=== MENÚ ESTACIÓN {self.ws_id} ===")
+        print("1. Iniciar riego manual")
+        print("2. Finalizar riego actual")
+        print("3. Simular / Reparar avería (o pulsa 'L')")
+        print("4. Ver estado actual")
+        print("5. Salir")
+
 
     def capturar_teclado(self):
+        time.sleep(0.5)
         while self.running:
             try:
-                entrada = input().strip().upper()
-                if entrada == "L":
-                    if self.estado == "OK":
-                        self.estado = "KO"
-                        print("\n[ENGINE] ¡Avería detectada!")
-                        if self.is_watering:
-                            self.detener_riego(reason="LEAK")
-                    else:
-                        self.estado = "OK"
-                        print("\n[ENGINE] Avería reparada.")
+                self.imprimir_menu()
+                entrada = input("Selecciona opción: ").strip().upper()
+                if entrada == "1":
+                    self.solicitar_riego_manual()
+                elif entrada == "2":
+                    with self.lock_monitor:
+                        if not self.is_watering:
+                            print("[ENGINE] No hay ningún riego en curso.")
+                        else:
+                            self.detener_riego(reason="MANUAL_STOP")
+                elif entrada in ("3", "L"):
+                    self.alternar_averia()
+                elif entrada == "4":
+                    self.mostrar_estado()
+                elif entrada == "5":
+                    print(f"[ENGINE {self.ws_id}] Cerrando estación...")
+                    self.detener_riego(reason="MANUAL_STOP")
+                    self.running = False
+                    if self.client_socket:
+                        try:
+                            self.client_socket.close()
+                        except OSError:
+                            pass
+                elif entrada:
+                    print("[ENGINE] Opción no válida.")
             except EOFError:
                 break
 
@@ -127,7 +235,7 @@ class WM_WS_E:
             'auto.offset.reset': 'latest',
             'enable.auto.commit': True
         })
-        consumer.subscribe(['wm-orders'])
+        consumer.subscribe(['wm-orders', 'wm-responses'])
         try:
             while self.running:
                 msg = consumer.poll(timeout=1.0)
@@ -141,6 +249,17 @@ class WM_WS_E:
                         raise KafkaException(msg.error())
                 else:
                     sobre = json.loads(msg.value().decode('utf-8'))
+
+                    if msg.topic() == 'wm-responses':
+                        if (
+                            sobre.get("ws_id") == self.ws_id
+                            and self.manual_req_operator is not None
+                            and sobre.get("operator_id") == self.manual_req_operator
+                            and sobre.get("status") in ("APPROVED", "DENIED")
+                        ):
+                            self.ultima_respuesta_manual = sobre
+                            self.evento_respuesta_manual.set()
+                        continue
                     if sobre.get("ws_id") != self.ws_id:
                         continue
                     if "encrypted_payload" in sobre:
@@ -180,18 +299,21 @@ class WM_WS_E:
 
                             self.is_watering = True
                             self.operator = datos.get("operator_id")
-                            duracion = datos.get("duration", 60)
+                            duracion = int(datos.get("duration", 60))
                             if datos.get("flow") is not None:
                                 self.flow_minutos = float(datos["flow"])
 
-                            print(f"[ENGINE {self.ws_id}] Riego iniciado por {duracion} s.")
-
-                            self.temporizador_activo = threading.Thread(
-                                target=self.temporizador_riego,
-                                args=(duracion,),
-                                daemon=True,
-                            )
-                            self.temporizador_activo.start()
+                            if duracion > 0:
+                                print(f"[ENGINE {self.ws_id}] Riego iniciado por {duracion} s.")
+                                self.temporizador_activo = threading.Thread(
+                                    target=self.temporizador_riego,
+                                    args=(duracion,),
+                                    daemon=True,
+                                )
+                                self.temporizador_activo.start()
+                            else:
+                                self.temporizador_activo = None
+                                print(f"[ENGINE {self.ws_id}] Riego continuo iniciado (deténgalo desde el menú).")
 
                     elif orden == "STOP":
                         self.detener_riego()
