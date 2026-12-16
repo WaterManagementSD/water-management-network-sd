@@ -41,7 +41,7 @@ def iniciarBD():
         )
     ''')
 
-    cursor.execute("UPDATE watering_stations SET status = 'DISCONNECTED'")
+    cursor.execute("UPDATE watering_stations SET status = 'DISCONNECTED', flow = 0.0, operator = NULL")
     conn.commit()
     conn.close()
 
@@ -87,7 +87,10 @@ def actualizarTelemetria(ws_id: str, flow: float, accumulated_volume: int, opera
         cursor = conn.cursor()
         cursor.execute('''
             UPDATE watering_stations
-            SET flow = ?, accumulated_volume = ?, operator = ?
+            SET flow = ?,
+                accumulated_volume = ?,
+                operator = ?,
+                status = CASE WHEN status IN ('AVAILABLE', 'WATERING') THEN 'WATERING' ELSE status END
             WHERE id = ?
         ''', (flow, accumulated_volume, operator_id, ws_id))
         conn.commit()
@@ -277,7 +280,10 @@ def guardarClaveSimetrica(ws_id: str, sym_key: str):
         conn = sqlite3.connect(DB_FILE)
         cursor = conn.cursor()
         cursor.execute('''
-            UPDATE watering_stations SET symmetric_key = ?, status = 'AVAILABLE', flow = 0.0 WHERE id = ?
+            UPDATE watering_stations
+            SET symmetric_key = ?,
+                status = CASE WHEN status = 'WATERING' THEN 'WATERING' ELSE 'AVAILABLE' END
+            WHERE id = ?
         ''', (sym_key, ws_id))
         conn.commit()
     except Exception as e:

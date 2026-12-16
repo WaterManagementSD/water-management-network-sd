@@ -68,7 +68,7 @@ def get_stations():
 def get_operators():
     operarios = []
     for ws in database.obtenerEstaciones():
-        if ws[5]:
+        if ws[5] and ws[2] == "WATERING":
             operarios.append({
                 "id": ws[5],
                 "operator_id": ws[5],
@@ -144,6 +144,9 @@ class WM_Central:
         self.bloqueadas_por_clima = set()        
         self.clima_estaciones = {}
         self.errores_activos = []
+        self.ultimo_stop_ts = {}
+        self.hilo_peticiones = None
+        self.hilo_telemetria = None
 
     def registrar_error_sistema(self, mensaje_error: str):
         print(f"[ALERTA SISTEMA] {mensaje_error}")
@@ -162,8 +165,10 @@ class WM_Central:
         print(f"[CENTRAL] Base de datos inicializada")
         self.configurar_productor()
         threading.Thread(target=self.escuchar_sockets, daemon=True).start()
-        threading.Thread(target=self.consumir_peticiones, daemon=True).start()
-        threading.Thread(target=self.consumir_telemetria, daemon=True).start()
+        self.hilo_peticiones = threading.Thread(target=self.consumir_peticiones, daemon=True)
+        self.hilo_telemetria = threading.Thread(target=self.consumir_telemetria, daemon=True)
+        self.hilo_peticiones.start()
+        self.hilo_telemetria.start()
         threading.Thread(target=iniciar_http_interno, daemon=True).start()
         print("[CENTRAL] API interna activa en http://0.0.0.0:8081")
         self.menu_administracion()
@@ -196,6 +201,11 @@ class WM_Central:
             self.server_socket.close()
         if self.producer:
             self.producer.flush()
+
+        if self.hilo_peticiones:
+            self.hilo_peticiones.join(timeout=2.0)
+        if self.hilo_telemetria:
+            self.hilo_telemetria.join(timeout=2.0)
 
     def revocar_clave_estacion(self, ws_id: str, origen: str):
         exito = database.revocarClaveSimetrica(ws_id)
@@ -286,7 +296,8 @@ class WM_Central:
                 database.registrarAuditoria(ws_id, ip_cliente, "AUTH_FAILED", f"Autenticación denegada para {ws_id}: {motivo}")
                 self.registrar_error_sistema(f"Autenticación fallida de WS {ws_id}: {motivo}")
                 return f"AUTH_DENIED{protocol.SEP}{motivo}", None
-            clave_simetrica = crypto_utils.generar_clave_simetrica()
+            estacion = database.obtenerEstacion(ws_id)
+            clave_simetrica = estacion[9] if (estacion and estacion[9]) else crypto_utils.generar_clave_simetrica()
             database.guardarClaveSimetrica(ws_id, clave_simetrica)
             self.limpiar_error_ws(ws_id)
             database.registrarAuditoria(ws_id, ip_cliente, "AUTH_SUCCESS", f"Estación {ws_id} autenticada. Clave simétrica asignada")
@@ -305,7 +316,7 @@ class WM_Central:
             estacion = database.obtenerEstacion(ws_id)
             with self.lock_clima:
                 bloqueada_clima = ws_id in self.bloqueadas_por_clima
-            if estacion and estacion[9] and not bloqueada_clima:
+            if estacion and estacion[9] and not bloqueada_clima and estacion[2] != "WATERING":
                 database.actualizarEstado(ws_id, "AVAILABLE")
                 self.limpiar_error_ws(ws_id)
                 database.registrarAuditoria(ws_id, ip_cliente, "WS_RECOVERED", f"Avería resuelta en {ws_id}. Estado -> AVAILABLE")
@@ -350,12 +361,14 @@ class WM_Central:
             'bootstrap.servers': self.broker_address,
             'group.id': 'central-requests-group',
             'auto.offset.reset': 'latest',
-            'enable.auto.commit': True
+            'enable.auto.commit': True,
+            'session.timeout.ms': 6000,
+            'heartbeat.interval.ms': 2000
         })
         consumer.subscribe(['wm-requests'])
         try:
             while self.running:
-                msg = consumer.poll(timeout=1.0)
+                msg = consumer.poll(timeout=0.5)
                 if msg is None:
                     continue
                 if msg.error():
@@ -392,6 +405,7 @@ class WM_Central:
                         motivo = datos["reason"]
                         database.registrarRechazoInicio(ws_id, operator_id, motivo)
                         database.registrarAuditoria(ws_id, "KAFKA_WS", "START_REJECTED", f"Estación {ws_id} rechazó riego: {motivo}")
+                        print(f"\n[CENTRAL] Riego RECHAZADO en {ws_id} | Operario: {operator_id} | Motivo: {motivo}")
                         motivos = {
                             "DISCONNECTED": "Monitor desconectado",
                             "LEAK": "avería en la estación",
@@ -411,6 +425,9 @@ class WM_Central:
                         self.producer.poll(0)
                     
                     elif accion == "STOP":
+                        ts_stop = datos.get("ts")
+                        if ts_stop and ws_id:
+                            self.ultimo_stop_ts[ws_id] = ts_stop
                         volumen = datos.get("accumulated_volume", 0)
                         reason = datos.get("reason", "COMPLETED")
 
@@ -442,7 +459,7 @@ class WM_Central:
                                 msg_fo = f"Riego completado. Volumen: {volumen:.2f} L."
 
                             database.registrarAuditoria(ws_id, "KAFKA_WS", "WATER_STOP", msg_fo)
-
+                        print(f"\n[CENTRAL] Riego FINALIZADO en {ws_id} | Operario: {operator_id} | Motivo: {reason} | Volumen: {volumen:.2f} L")
                         resumen = {
                             "operator_id": operator_id,
                             "ws_id": ws_id,
@@ -458,14 +475,14 @@ class WM_Central:
     def consumir_telemetria(self):
         consumer = Consumer({
             'bootstrap.servers': self.broker_address,
-            'group.id': 'central-requests-group',
+            'group.id': f'central-telemetry-{int(time.time())}',
             'auto.offset.reset': 'latest',
-            'enable.auto.commit': True
+            'enable.auto.commit': False
         })
         consumer.subscribe(['wm-telemetry'])
         try:
             while self.running:
-                msg = consumer.poll(timeout=1.0)
+                msg = consumer.poll(timeout=0.5)
                 if msg is None or msg.error():
                     continue
                 else:
@@ -478,6 +495,9 @@ class WM_Central:
                     flow = datos.get("flow")
                     accumulated_volume = datos.get("accumulated_volume")
                     operator_id = datos.get("operator_id")
+                    ts_tel = datos.get("ts")
+                    if ts_tel and ts_tel <= self.ultimo_stop_ts.get(ws_id, 0):
+                        continue
                     database.actualizarTelemetria(ws_id, flow, accumulated_volume, operator_id)
                     if self.producer:
                         self.producer.produce('wm-telemetry-fo', value=json.dumps(datos).encode('utf-8'))
@@ -504,6 +524,7 @@ class WM_Central:
                 motivo = f"Riego autorizado para {operator_id} en {ws_id} durante {duracion} segundos."
                 respuesta_fo["msg"] = motivo
                 self.enviar_orden_a_estacion(ws_id, "START", duration=duracion, operator_id=operator_id, flow=caudal)
+                print(f"\n[CENTRAL] Riego INICIADO en {ws_id} | Operario: {operator_id} | Caudal: {caudal} L/min | Duración: {duracion}s")
 
         if self.producer:
             self.producer.produce('wm-responses', value=json.dumps(respuesta_fo).encode('utf-8'), callback=self.delivery_report)

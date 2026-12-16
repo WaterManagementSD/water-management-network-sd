@@ -346,7 +346,8 @@ class WM_WS_E:
                 "ws_id": self.ws_id,
                 "operator_id": self.operator,
                 "accumulated_volume": self.acummulated_volume,
-                "reason": reason
+                "reason": reason,
+                "ts": time.time()
             }
             self.publicar_cifrado("wm-requests", notificacion, flush=True)
 
@@ -368,7 +369,8 @@ class WM_WS_E:
                     "ws_id": self.ws_id,
                     "flow": self.flow_minutos,
                     "accumulated_volume": round(self.acummulated_volume, 2),
-                    "operator_id": self.operator
+                    "operator_id": self.operator,
+                    "ts": time.time()
                 }
                 self.publicar_cifrado("wm-telemetry", telemetria)
                 print(f"[TELEMETRIA] Regando... Caudal: {self.flow_minutos}L/min | Acumulado: {telemetria['accumulated_volume']}L")
