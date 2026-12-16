@@ -2,7 +2,12 @@ import sys
 import os
 import secrets
 from flask import Flask, request, jsonify
-from WM_Central import database
+
+try:
+    import database
+except ImportError:
+    from WM_Central import database
+
 app = Flask(__name__)
 
 @app.route('/api/registry', methods=['POST', 'PUT'])
@@ -32,8 +37,8 @@ def dar_baja_ws(ws_id):
         print(f"[REGISTRY] Baja exitosa: {ws_id}")
         return jsonify({"status": "UNREGISTERED", "ws_id": ws_id, "msg": f"Estación {ws_id} dada de baja correctamente"}), 200
     else:
-         database.registrarAuditoria(actor=ws_id, ip_address=request.remote_addr, event_type="UNREGISTRY_FAIL", description=f"Intento fallido de baja, estación {ws_id} no encontrada")
-         return jsonify({"error": f"Estación {ws_id} no encontrada"}), 404
+        database.registrarAuditoria(actor=ws_id, ip_address=request.remote_addr, event_type="UNREGISTRY_FAIL", description=f"Intento fallido de baja, estación {ws_id} no encontrada")
+        return jsonify({"error": f"Estación {ws_id} no encontrada"}), 404
 
 
 @app.route('/api/registry/<ws_id>', methods=['GET'])

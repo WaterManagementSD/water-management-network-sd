@@ -36,3 +36,47 @@ services:
         SOCKET_PORT: 5000
         BROKER_ADDRESS: "broker:29092"
       restart: unless-stopped
+
+  api_central:
+    build:
+      context: ./API_Central
+      dockerfile: Dockerfile
+    container_name: api_central
+    depends_on:
+      - central
+    ports:
+      - "8080:8080"
+    environment:
+      CENTRAL_URL: "http://central:8081"
+      API_PORT: 8080
+    restart: unless-stopped
+
+  registry:
+    build:
+      context: ./WM_Registry
+      dockerfile: Dockerfile
+    container_name: wm_registry
+    ports:
+      - "5001:5001"
+    volumes:
+      - wm_db_data:/app/data
+    environment:
+      DB_FILE: "/app/data/water_management.db"
+    restart: unless-stopped
+
+  front:
+    build:
+      context: ./Front
+      dockerfile: Dockerfile
+    container_name: wm_front
+    depends_on:
+      - api_central
+    ports:
+      - "3000:3000"
+    environment:
+      API_CENTRAL_URL: "http://api_central:8080"
+      PORT: 3000
+    restart: unless-stopped
+
+volumes:
+  wm_db_data:

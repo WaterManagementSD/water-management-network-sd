@@ -29,7 +29,7 @@ class WM_FO:
                 'auto.offset.reset': 'latest',
                 'enable.auto.commit': True
             })
-            self.consumer.subscribe(['wm-responses', 'wm-telemetry'])
+            self.consumer.subscribe(['wm-responses', 'wm-telemetry-fo'])
             print(f"[OPERARIO {self.operator_id}] Conectado a Kafka en {self.broker_address}")
         except Exception as e:
             print(f"[OPERARIO {self.operator_id}] Error inicializando Kafka: {e}")
@@ -75,7 +75,7 @@ class WM_FO:
                                 elif estado in ["FINISHED", "DENIED"]:
                                     self.estacion = None
                                     self.evento_fin_riego.set()
-                    elif topic == 'wm-telemetry':
+                    elif topic == 'wm-telemetry-fo':
                         if datos.get("operator_id") == self.operator_id and datos.get("ws_id") == self.estacion:
                             caudal = datos.get("flow")
                             acumulado = datos.get("accumulated_volume")

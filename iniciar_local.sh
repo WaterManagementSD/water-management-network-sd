@@ -14,7 +14,12 @@ if [[ ${1:-} == --ejecutar-modulo ]]; then
     if [[ $1 == meteorologia ]]; then meteo=1; shift; fi
     while :; do
         if ((meteo)); then
-            clave="252b02b4dea7fd4d120b774264320897"
+            clave="${OPENWEATHER_API_KEY:-}"
+            if [[ -z $clave ]]; then
+                read -rsp "Introduce la API key de OpenWeather: " clave
+                echo
+                clave="252b02b4dea7fd4d120b774264320897"
+            fi
             "$@" "$clave"
             resultado=$?
             unset clave
@@ -38,9 +43,17 @@ for arg in "$@"; do
     case "$arg" in
         --simular) simular=1 ;;
         --registry) registry=1 ;;
+        --api-key)
+            shift
+            [[ -n ${1:-} ]] || fallo "Falta el valor tras --api-key."
+            api_key=$1 ;;
+        --api-key=*)
+            api_key=${1#*=}
+            [[ -n $api_key ]] || fallo "Falta el valor tras --api-key=." ;;
         -h|--help)
             echo 'Uso: bash iniciar_local.sh [número] [--simular] [--registry]'
             echo 'Sin número pregunta cuántas estaciones iniciar. Pulsa Intro para aceptar cada ciudad.'
+            echo '--api-key   Clave de OpenWeather (también acepta la variable OPENWEATHER_API_KEY).'
             echo '--simular   Muestra el plan sin iniciar servicios ni solicitar credenciales.'
             echo '--registry  Registry arranca siempre (opción conservada por compatibilidad).'
             exit 0 ;;
@@ -52,6 +65,12 @@ if [[ -z $numero ]]; then
     numero=${numero:-1}
 fi
 [[ $numero =~ ^[1-9][0-9]{0,4}$ ]] && ((numero <= 59536)) || fallo 'Indica un entero positivo sin ceros iniciales y con puertos disponibles.'
+if ((!simular)) && [[ -z $api_key ]]; then
+    read -rsp 'API key de OpenWeather: ' api_key
+    echo
+    [[ -n $api_key ]] || fallo 'Debes indicar una API key de OpenWeather.'
+fi
+export OPENWEATHER_API_KEY="$api_key"
 broker=127.0.0.1:9092
 api=http://127.0.0.1:8080
 python=$(command -v python3) || fallo 'Falta python3.'
@@ -169,7 +188,7 @@ esperar 8081 WM_Central
 ventana "API Central" "$raiz/API_Central" env CENTRAL_URL=http://127.0.0.1:8081 CENTRAL_INTERNAL_URL=http://127.0.0.1:8081 "$python" api_central.py
 esperar 8080 API_Central
 for ((i=0;i<numero;i++)); do
-    ventana "${ids[i]} · Monitor" "$monitor" "$python" wm_ws_m.py "${puertos[i]}" 127.0.0.1:5000 "${ids[i]}" "${lugares[i]}"
+    ventana "${ids[i]} · Monitor" "$monitor" "$python" wm_ws_m.py "${puertos[i]}" 127.0.0.1:5000 https://127.0.0.1:5001 "${ids[i]}" "${lugares[i]}"
     esperar "${puertos[i]}" "Monitor ${ids[i]}"
     ventana "${ids[i]} · Engine" "$engine" "$python" wm_ws_e.py "$broker" "127.0.0.1:${puertos[i]}" "${ids[i]}"
 done

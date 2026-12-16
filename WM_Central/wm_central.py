@@ -60,6 +60,11 @@ def get_stations():
             "flow": ws[3],
             "accumulated_volume": ws[4],
             "operator": ws[5],
+            "registered": bool(ws[6]),
+            "active": bool(ws[9]),
+            "token": ws[7],
+            "token_status": "Activo" if ws[7] else "Sin token",
+            "token_expiration": ws[8],
             "weather": clima_copia.get(ws[0])
         })
     return jsonify(estaciones)
@@ -151,6 +156,7 @@ class WM_Central:
         if not any(e["message"] == mensaje_error for e in self.errores_activos):
             self.errores_activos.insert(0, entrada)
             self.errores_activos = self.errores_activos[:20]
+            database.registrarAuditoria("CENTRAL", "127.0.0.1", "SYSTEM_ERROR", mensaje_error)
 
     def limpiar_error_ws(self, ws_id: str):
         self.errores_activos = [e for e in self.errores_activos if f"WS {ws_id}" not in e["message"]]
@@ -167,6 +173,7 @@ class WM_Central:
         threading.Thread(target=iniciar_http_interno, daemon=True).start()
         print("[CENTRAL] API interna activa en http://0.0.0.0:8081")
         self.menu_administracion()
+        
     def menu_administracion(self):
         time.sleep(1)
         while self.running:

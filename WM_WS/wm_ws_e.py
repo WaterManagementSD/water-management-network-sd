@@ -24,6 +24,7 @@ class WM_WS_E:
         self.lock_monitor = threading.RLock()
         self.temporizador_activo = None
         self.clave_simetrica = None
+        self.key_corrupted = False
         self.evento_respuesta_manual = threading.Event()
         self.ultima_respuesta_manual = None
         self.manual_req_operator = None
@@ -72,16 +73,22 @@ class WM_WS_E:
                 if not datos:
                     print("[ENGINE] El Monitor ha cerrado la conexión.")
                     break
-                
-                mensaje = protocol.extraerMensaje(datos)
-                if mensaje and mensaje.startswith("KEY#"):
-                    self.clave_simetrica = mensaje.split("#", 1)[1]
-                    print(f"[ENGINE {self.ws_id}] Clave simétrica recibida del Monitor.")
-                elif mensaje == "CHECK_HEALTH":
-                    respuesta = protocol.empaquetarCadena(self.estado)
-                    self.client_socket.sendall(respuesta)
-                    with self.lock_monitor:
-                        self.monitor_disponible = True
+                buffer += datos
+                while protocol.ETX in buffer:
+                    fin = buffer.index(protocol.ETX) + 2
+                    if len(buffer) < fin:
+                        break
+                    trama, buffer = buffer[:fin], buffer[fin:]
+                    mensaje = protocol.extraerMensaje(trama)
+                    if mensaje and mensaje.startswith("KEY#"):
+                        self.clave_simetrica = mensaje.split("#", 1)[1]
+                        self.key_corrupted = False
+                        print(f"[ENGINE {self.ws_id}] Clave simétrica recibida y activada.")
+                    elif mensaje == "CHECK_HEALTH":
+                        respuesta = protocol.empaquetarCadena(self.estado)
+                        self.client_socket.sendall(respuesta)
+                        with self.lock_monitor:
+                            self.monitor_disponible = True
         except (ConnectionResetError, BrokenPipeError):
             print("[ENGINE] Conexión perdida con el Monitor.")
         except Exception as e:
@@ -95,6 +102,14 @@ class WM_WS_E:
             if self.client_socket:
                 self.client_socket.close()
             self.client_socket = None
+
+    def obtener_clave_activa(self) -> str | None:
+        if not self.clave_simetrica:
+            return None
+        if self.key_corrupted:
+            return crypto_utils.generar_clave_simetrica()
+        return self.clave_simetrica
+    
     def alternar_averia(self):
         if self.estado == "OK":
             self.estado = "KO"
@@ -105,10 +120,18 @@ class WM_WS_E:
             self.estado = "OK"
             print("\n[ENGINE] Avería reparada (OK).")
 
+    def alternar_clave_corrupta(self):
+        if not self.clave_simetrica:
+            print("\n[ENGINE] No existe clave simétrica asignada.")
+            return
+        self.key_corrupted = not self.key_corrupted
+        estado_k = "CORRUPTA (Simulando fallo)" if self.key_corrupted else "RESTAURADA (Correcta)"
+        print(f"\n[ENGINE] Clave simétrica {estado_k}")
+
     def mostrar_estado(self):
         with self.lock_monitor:
             monitor_txt = "CONECTADO" if self.monitor_disponible else "DESCONECTADO"
-            clave_txt = "ACTIVA" if self.clave_simetrica else "NO DISPONIBLE"
+            clave_txt = "CORRUPTA" if self.key_corrupted else ("ACTIVA" if self.clave_simetrica else "NO DISPONIBLE")
             riego_txt = "REGANDO" if self.is_watering else "EN REPOSO"
             print(f"\n--- ESTADO ESTACIÓN {self.ws_id} ---")
             print(f"Salud (Sensor): {self.estado}")
@@ -183,6 +206,7 @@ class WM_WS_E:
         print("3. Simular / Reparar avería (o pulsa 'L')")
         print("4. Ver estado actual")
         print("5. Salir")
+        print("K. Simular fallo / restaurar clave simétrica")
 
 
     def capturar_teclado(self):
@@ -203,6 +227,8 @@ class WM_WS_E:
                     self.alternar_averia()
                 elif entrada == "4":
                     self.mostrar_estado()
+                elif entrada == "K":
+                    self.alternar_clave_corrupta()
                 elif entrada == "5":
                     print(f"[ENGINE {self.ws_id}] Cerrando estación...")
                     self.detener_riego(reason="MANUAL_STOP")
@@ -218,7 +244,8 @@ class WM_WS_E:
                 break
 
     def publicar_cifrado(self, topic, payload_dict, flush=False):
-        if not self.producer or not self.clave_simetrica:
+        clave = self.obtener_clave_activa()
+        if not self.producer or not clave:
             return
         cifrado = crypto_utils.cifrar_mensaje(json.dumps(payload_dict), self.clave_simetrica)
         sobre = {"ws_id": self.ws_id, "encrypted_payload": cifrado}
@@ -263,7 +290,8 @@ class WM_WS_E:
                     if sobre.get("ws_id") != self.ws_id:
                         continue
                     if "encrypted_payload" in sobre:
-                        if not self.clave_simetrica:
+                        clave = self.obtener_clave_activa()
+                        if not clave:
                             print(f"[ENGINE {self.ws_id}] Orden recibida sin clave simétrica activa.")
                             continue
                         texto = crypto_utils.descifrar_mensaje(sobre["encrypted_payload"], self.clave_simetrica)

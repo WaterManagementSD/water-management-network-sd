@@ -21,7 +21,8 @@ http.createServer(async (req, res) => {
     if (!action && !([
     '/api/stations',
     '/api/operators',
-    '/api/events'
+    '/api/events',
+    '/api/errors'
     ].includes(path) && req.method === 'GET')) {
       res.writeHead(404).end();
       return;

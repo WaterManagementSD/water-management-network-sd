@@ -4,19 +4,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     libc6-dev \
     librdkafka-dev \
+    openssl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir confluent-kafka flask
+RUN pip install --no-cache-dir confluent-kafka flask cryptography requests
 
 COPY . .
 
-EXPOSE 5000 8080
+RUN openssl req -x509 -newkey rsa:2048 -nodes \
+    -keyout key.pem -out cert.pem -days 365 \
+    -subj "/C=ES/ST=Alicante/L=Alicante/O=WaterManagement/CN=wm_central"
+
+EXPOSE 5000 8081
 
 ENV SOCKET_PORT=5000
-ENV BROKER_ADDRESS=13.60.73.245:29092
-
+ENV BROKER_ADDRESS=broker:29092
+ENV DB_FILE=/app/data/water_management.db
 ENV PYTHONUNBUFFERED=1
 
-CMD ["sh", "-c", "python WM_Central/wm_central.py $SOCKET_PORT $BROKER_ADDRESS"]
+CMD ["sh", "-c", "python wm_central.py $SOCKET_PORT $BROKER_ADDRESS"]

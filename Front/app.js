@@ -27,7 +27,7 @@ const statuses={
   IDLE:['Sin riego','gray'],CONNECTED:['Conectado','green']
 };
 const climate={Clear:'Despejado',Clouds:'Nublado',Rain:'Lluvia',Drizzle:'Llovizna',Thunderstorm:'Tormenta',Snow:'Nieve',Mist:'Bruma',Fog:'Niebla',Haze:'Calima'};
-const state={stations:null,operators:null,events:null};
+const state={stations:null,operators:null,events:null,systemErrors:[]};
 const errors={},last={},historyLog=[];
 let view='stations',selected=null,timer,busy=false,sending=false;
 const fmt=new Intl.NumberFormat('es-ES',{maximumFractionDigits:2});
@@ -279,18 +279,31 @@ async function read(key){
     return false;
   }
 }
+async function readSystemErrors(){
+  try{
+    const response=await fetch('/api/errors',{cache:'no-store',signal:AbortSignal.timeout(7500)});
+    if(!response.ok)return;
+    const data=await response.json();
+    if(Array.isArray(data)){
+      state.systemErrors=data.map(e=>typeof e==='string'?e:e.message).filter(Boolean);
+    }
+  }catch{}
+}
 async function refresh(){
   if(busy)return;
   busy=$('refresh').disabled=true;clearTimeout(timer);
   try{
     const previous=JSON.stringify(errors);
+    const prevSys=JSON.stringify(state.systemErrors);
     const result=await Promise.all(['stations','operators','events'].map(read));
+    await readSystemErrors();
     const failed=Object.values(errors);
-    $('warning').hidden=!failed.length;
-    $('warning').textContent=failed.join(' ');
+    const allWarnings=[...failed,...(state.systemErrors||[])];
+    $('warning').hidden=!allWarnings.length;
+    $('warning').textContent=allWarnings.join(' · ');
     $('sync').textContent=failed.length===3?'Sin conexión':failed.length?'Datos parciales':'En línea';
     $('sync').className=failed.length?'':'live';
-    if(result.some(Boolean)||view==='log'||previous!==JSON.stringify(errors))render();else updateTime();
+    if(result.some(Boolean)||view==='log'||previous!==JSON.stringify(errors)||prevSys!==JSON.stringify(state.systemErrors))render();else updateTime();
     if($('detail').open)details();
     if($('order').open)updateOrder();
   }finally{

@@ -18,10 +18,10 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Construir y subir imagen
+      - name: Construir y subir imagen WM_Central
         uses: docker/build-push-action@v4
         with:
-          context: .
+          context: ./WM_Central
           file: WM_Central/Dockerfile
           push: true
           tags: ${{ secrets.DOCKER_USERNAME }}/practica-aws:latest
