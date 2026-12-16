@@ -16,6 +16,7 @@ wm_monitor.py:
 wm_engine.py:
 - Dónde debería crear el hilo para escuchar al monitor y para el teclado?
 - Debo envolver la entrada de teclado input() con try-except? Qué tipo de excepción?
+- Qué debo modificar para que sea posible regar manualmente desde un menú en el engine?
 
 Dockerfile:
 - Cómo selecciono el directorio donde está el programa que debe ejecutarse en dockerfile?
@@ -25,10 +26,15 @@ index.html:
 - Que script debo utilizar para que aparezcan las estaciones
 
 Front:
-
+- Por qué una vez finalizado el riego siguen apareciendo los operarios en la web?
+- Cómo hago para que en la web, cada estación tenga un desplegable donde se muestre información más detallada?
 
 wm_w.py:
     ¿Qué formato tiene el JSON que devuelve openweather? Ponme un ejemplo y explícame cómo leer esos campos en Python
 Extras:
 - Porque no se abre la web si deberia estar conectada a docker
 - Como puedo hacer para agregar varios botones funcionales para poder regar, bloquear la estacion, quitar el bloqueo de la estación y cambiar el caudal. Que no se puedan activar cuando esta en modo desconectado ni en leak
+- Por qué al cerrar central y volverla a iniciar, si se estaba regando en una estación, aparece en estado disponible en la web?
+
+api_central.py
+- Qué mecanismo de comunicación es mejor usar entre central y api central? API_Rest?
