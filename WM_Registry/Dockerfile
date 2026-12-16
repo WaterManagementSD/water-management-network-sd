@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir flask cryptography
+RUN pip install --no-cache-dir flask cryptography requests
 
 COPY . .
 
