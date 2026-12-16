@@ -410,7 +410,6 @@ def main():
         monitor_address = sys.argv[2]
         monitor_ip, monitor_port = monitor_address.split(":")
         monitor_address = (monitor_ip, int(monitor_port))
-
         ws_id = sys.argv[3]
     else:
         print("Uso: python wm_ws_e.py <ip:puerto_broker> <ip:puerto_monitor> <ws_id>")
