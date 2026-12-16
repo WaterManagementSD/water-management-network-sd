@@ -9,6 +9,7 @@ import database
 import protocol
 import crypto_utils
 from confluent_kafka import Producer, Consumer, KafkaException, KafkaError
+from confluent_kafka.admin import AdminClient, NewTopic
 from flask import Flask, jsonify, request
 import logging
 
@@ -355,6 +356,15 @@ class WM_Central:
 
     def configurar_productor(self):
         try:
+            admin = AdminClient({'bootstrap.servers': self.broker_address})
+            topics = [NewTopic(t, num_partitions=1, replication_factor=1) for t in ['wm-requests', 'wm-responses', 'wm-orders', 'wm-telemetry', 'wm-telemetry-fo']]
+            fs = admin.create_topics(topics)
+            for topic, f in fs.items():
+                try:
+                    f.result()
+                    print(f"[CENTRAL] Tópico '{topic}' creado en Kafka.")
+                except Exception as e:
+                    print(f"[CENTRAL] Tópico '{topic}' listo ({e}).")
             self.producer = Producer({'bootstrap.servers': self.broker_address})
             print(f"[CENTRAL] Productor Kafka conectado a {self.broker_address}")
         except Exception as e:
@@ -383,10 +393,12 @@ class WM_Central:
                 if msg is None:
                     continue
                 if msg.error():
-                    if msg.error().code() == KafkaError._PARTITION_EOF:
-                        print('End of partition reached {0}/{1}'.format(msg.topic(), msg.partition()))
-                    elif msg.error():
-                        raise KafkaException(msg.error())
+                    if msg.error().code() in (KafkaError._PARTITION_EOF, KafkaError.UNKNOWN_TOPIC_OR_PART):
+                        time.sleep(1)
+                        continue
+                    print(f"[CENTRAL] Error Kafka en consumir_peticiones: {msg.error()}")
+                    time.sleep(1)
+                    continue
                 else:
                     raw_data = json.loads(msg.value().decode('utf-8'))
                     if "encrypted_payload" in raw_data:
