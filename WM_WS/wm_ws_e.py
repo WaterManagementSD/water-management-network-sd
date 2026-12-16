@@ -68,6 +68,7 @@ class WM_WS_E:
         
     def escuchar_monitor(self):
         try:
+            buffer = b""
             while self.running:
                 datos = self.client_socket.recv(1024)
                 if not datos:
@@ -247,7 +248,7 @@ class WM_WS_E:
         clave = self.obtener_clave_activa()
         if not self.producer or not clave:
             return
-        cifrado = crypto_utils.cifrar_mensaje(json.dumps(payload_dict), self.clave_simetrica)
+        cifrado = crypto_utils.cifrar_mensaje(json.dumps(payload_dict), clave)
         sobre = {"ws_id": self.ws_id, "encrypted_payload": cifrado}
         self.producer.produce(topic, value=json.dumps(sobre).encode("utf-8"), callback=self.delivery_report)
         if flush:
@@ -294,7 +295,7 @@ class WM_WS_E:
                         if not clave:
                             print(f"[ENGINE {self.ws_id}] Orden recibida sin clave simétrica activa.")
                             continue
-                        texto = crypto_utils.descifrar_mensaje(sobre["encrypted_payload"], self.clave_simetrica)
+                        texto = crypto_utils.descifrar_mensaje(sobre["encrypted_payload"], clave)
                         if texto is None:
                             print(f"[ENGINE {self.ws_id}] Error al descifrar orden de Central.")
                             continue

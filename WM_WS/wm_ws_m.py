@@ -35,7 +35,7 @@ class WM_WS_M:
         while self.running:
             try:
                 print(f"\n=== MONITOR {self.ws_id} ({self.location}) ===")
-                print(f"Token Registry: {'SÍ' if self.auth_token else 'NO'} | Autenticado Central: {'SÍ' if self.autenticado else 'NO'}")
+                print(f"Token Registry: {'SÍ' if self.token else 'NO'} | Autenticado Central: {'SÍ' if self.autenticado else 'NO'}")
                 print("1. Registrarse (Alta) en WM_Registry (HTTPS)")
                 print("2. Darse de baja en WM_Registry (HTTPS)")
                 print("3. Autenticarse / Renovar claves en WM_Central (SSL)")
@@ -66,7 +66,7 @@ class WM_WS_M:
             )
             if resp.status_code == 201:
                 data = resp.json()
-                self.auth_token = data.get("auth_token")
+                self.token = data.get("auth_token")
                 print(f"[MONITOR] Registro HTTPS exitoso. Token recibido (caduca: {data.get('token_expiration')})")
             else:
                 print(f"[MONITOR] Error en registro: {resp.text}")
@@ -77,7 +77,7 @@ class WM_WS_M:
         try:
             resp = requests.delete(f"{self.registry_url}/api/registry/{self.ws_id}", verify=False, timeout=4)
             if resp.status_code == 200:
-                self.auth_token = None
+                self.token = None
                 self.clave_simetrica = None
                 self.autenticado = False
                 if self.central_socket:
@@ -92,7 +92,7 @@ class WM_WS_M:
             print("[MONITOR] ERROR: WM_Registry no responde.")
 
     def forzar_reautenticacion_central(self):
-        if not self.auth_token:
+        if not self.token:
             print("[MONITOR] No hay token asignado. Regístrese primero en WM_Registry.")
             return
         self.autenticado = False
@@ -110,7 +110,7 @@ class WM_WS_M:
         ssl_context.verify_mode = ssl.CERT_NONE
 
         while self.running:
-            if not self.auth_token:
+            if not self.token:
                 time.sleep(1)
                 continue
 
