@@ -24,4 +24,4 @@ ENV REGISTRY_PORT=5001
 ENV DB_FILE=/app/data/water_management.db
 ENV PYTHONUNBUFFERED=1
 
-CMD ["sh", "-c", "python wm_registry.py $REGISTRY_PORT & python wm_central.py $SOCKET_PORT $BROKER_ADDRESS"]
+CMD ["sh", "-c", "python wm_central.py $SOCKET_PORT $BROKER_ADDRESS"]

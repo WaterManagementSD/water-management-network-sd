@@ -122,6 +122,62 @@ def post_weather_alert():
         return jsonify({"msg": msg}), 404
     return jsonify({"msg": msg}), 200
 
+
+@app.route('/internal/registry/alta', methods=['POST'])
+def internal_registry_alta():
+    datos = request.get_json(silent=True) or {}
+    ws_id = datos.get('ws_id')
+    location = datos.get('location')
+    auth_token = datos.get('auth_token')
+    ttl = int(datos.get('ttl_minutes', 30))
+    ip_origen = datos.get('ip_address', request.remote_addr)
+
+    expira = database.altaRegistroEstacion(ws_id, location, auth_token, ttl)
+    if expira:
+        database.registrarAuditoria(
+            actor=ws_id,
+            ip_address=ip_origen,
+            event_type="REGISTRY_SUCCESS",
+            description=f"Estación {ws_id} dada de alta en '{location}' por HTTPS."
+        )
+        return jsonify({"expira": expira}), 201
+    return jsonify({"error": "Error interno al registrar"}), 500
+
+
+@app.route('/internal/registry/baja/<ws_id>', methods=['DELETE'])
+def internal_registry_baja(ws_id):
+    datos = request.get_json(silent=True) or {}
+    ip_origen = datos.get('ip_address', request.remote_addr)
+    exito = database.bajaRegistroEstacion(ws_id)
+    if exito:
+        database.registrarAuditoria(
+            actor=ws_id,
+            ip_address=ip_origen,
+            event_type="UNREGISTRY_SUCCESS",
+            description=f"Estación {ws_id} dada de baja del sistema"
+        )
+        return jsonify({"ok": True}), 200
+    database.registrarAuditoria(
+        actor=ws_id,
+        ip_address=ip_origen,
+        event_type="UNREGISTRY_FAIL",
+        description=f"Intento fallido de baja, estación {ws_id} no encontrada"
+    )
+    return jsonify({"ok": False}), 404
+
+
+@app.route('/internal/registry/consulta/<ws_id>', methods=['GET'])
+def internal_registry_consulta(ws_id):
+    estacion = database.obtenerEstacion(ws_id)
+    if not estacion:
+        return jsonify({"registered": False, "error": f"Estación {ws_id} no encontrada"}), 404
+    return jsonify({
+        "ws_id": estacion[0],
+        "location": estacion[1],
+        "status": estacion[2],
+        "registered": bool(estacion[6])
+    }), 200
+
 @app.route('/internal/errors', methods=['GET'])
 def get_errors():
     return jsonify(central_instance.errores_activos)
