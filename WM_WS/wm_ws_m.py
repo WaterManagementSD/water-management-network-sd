@@ -118,7 +118,7 @@ class WM_WS_M:
                 with socket.create_connection(self.central_address, timeout=4) as raw, \
                         ssl_context.wrap_socket(raw, server_hostname=self.central_address[0]) as sock:
                     self.central_socket = sock
-                    respuesta = self.enviar_a_central(f"AUTH#{self.ws_id}#{self.auth_token}")
+                    respuesta = self.enviar_a_central(f"AUTH#{self.ws_id}#{self.token}")
                     if respuesta.startswith("AUTH_DENIED"):
                         motivo = respuesta.split("#", 1)[1] if "#" in respuesta else "Denegado"
                         print(f"[MONITOR] Autenticación rechazada por Central: {motivo}")
