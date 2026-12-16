@@ -196,9 +196,13 @@ class WM_Central:
                         print(f"[{l[1]}] ({l[2]} @ {l[3]}) {l[4]}: {l[5]}")
                 elif op == "4":
                     self.running = False
-            except (EOFError, KeyboardInterrupt):
+            except KeyboardInterrupt:
                 print("[CENTRAL] Apagando servidor central...")
                 self.running = False
+            except EOFError:
+                print("[CENTRAL] Sin consola interactiva (modo nube). Servidor activo en segundo plano.")
+                while self.running:
+                    time.sleep(1)
         if self.server_socket:
             self.server_socket.close()
         if self.producer:

@@ -17,11 +17,11 @@ RUN openssl req -x509 -newkey rsa:2048 -nodes \
     -keyout key.pem -out cert.pem -days 365 \
     -subj "/C=ES/ST=Alicante/L=Alicante/O=WaterManagement/CN=wm_central"
 
-EXPOSE 5000 8081
+EXPOSE 5000 5001 8081
 
 ENV SOCKET_PORT=5000
-ENV BROKER_ADDRESS=broker:29092
+ENV REGISTRY_PORT=5001
 ENV DB_FILE=/app/data/water_management.db
 ENV PYTHONUNBUFFERED=1
 
-CMD ["sh", "-c", "python wm_central.py $SOCKET_PORT $BROKER_ADDRESS"]
+CMD ["sh", "-c", "python wm_registry.py $REGISTRY_PORT & python wm_central.py $SOCKET_PORT $BROKER_ADDRESS"]

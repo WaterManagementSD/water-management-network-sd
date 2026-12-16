@@ -49,15 +49,15 @@ def consultar_ws(ws_id):
     return jsonify({"ws_id": estacion[0], "location": estacion[1], "status": estacion[2], "registered": bool(estacion[6])}), 200
 
 if __name__ == '__main__':
-    puerto = int(sys.argv[1]) if len(sys.argv) > 1 else 5001
+    puerto = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.environ.get("PORT", 5001))
     database.iniciarBD()
-    cert_file = "cert.pem"
-    key_file = "key.pem"
-    if os.path.exists(cert_file) and os.path.exists(key_file):
-        print(f"[REGISTRY] Iniciando servidor HTTPS seguro en el puerto {puerto} con certificados propios...")
-        app.run(host='0.0.0.0', port=puerto, ssl_context=(cert_file, key_file))
+    if os.environ.get("RAILWAY_ENVIRONMENT"):
+        print(f"[REGISTRY] Iniciando en modo Railway detrás de proxy HTTPS en puerto {puerto}...")
+        app.run(host='0.0.0.0', port=puerto)
     else:
-        print(f"[REGISTRY] Certificados no encontrados. Iniciando servidor HTTPS con certificado adhoc en el puerto {puerto}...")
-        app.run(host='0.0.0.0', port=puerto, ssl_context='adhoc')
+        cert_file = "cert.pem"
+        key_file = "key.pem"
+        ssl_ctx = (cert_file, key_file) if os.path.exists(cert_file) and os.path.exists(key_file) else 'adhoc'
+        app.run(host='0.0.0.0', port=puerto, ssl_context=ssl_ctx)
 
 
