@@ -16,9 +16,9 @@ if [[ ${1:-} == --ejecutar-modulo ]]; then
         if ((meteo)); then
             clave="${OPENWEATHER_API_KEY:-}"
             if [[ -z $clave ]]; then
-                read -rsp "Introduce la API key de OpenWeather: " clave
+                read -rsp "Introduce la API key de OpenWeather (Enter para usar la por defecto): " clave
                 echo
-                clave="252b02b4dea7fd4d120b774264320897"
+                clave="${clave:-252b02b4dea7fd4d120b774264320897}"
             fi
             "$@" "$clave"
             resultado=$?
@@ -35,12 +35,15 @@ if [[ ${1:-} == --ejecutar-modulo ]]; then
         done
     done
 fi
+
 simular=0
 registry=1
 numero=''
+api_key=${OPENWEATHER_API_KEY:-}
 fallo() { printf 'Error: %s\n' "$*" >&2; exit 1; }
-for arg in "$@"; do
-    case "$arg" in
+
+while (($#)); do
+    case "$1" in
         --simular) simular=1 ;;
         --registry) registry=1 ;;
         --api-key)
@@ -57,20 +60,26 @@ for arg in "$@"; do
             echo '--simular   Muestra el plan sin iniciar servicios ni solicitar credenciales.'
             echo '--registry  Registry arranca siempre (opción conservada por compatibilidad).'
             exit 0 ;;
-        *) [[ -z $numero ]] || fallo "Argumento inesperado: $arg"; numero=$arg ;;
+        *) [[ -z $numero ]] || fallo "Argumento inesperado: $1"; numero=$1 ;;
     esac
+    shift
 done
+
 if [[ -z $numero ]]; then
     read -rp '¿Cuántas estaciones quieres iniciar? [1] ' numero
     numero=${numero:-1}
 fi
 [[ $numero =~ ^[1-9][0-9]{0,4}$ ]] && ((numero <= 59536)) || fallo 'Indica un entero positivo sin ceros iniciales y con puertos disponibles.'
+
 if ((!simular)) && [[ -z $api_key ]]; then
     read -rsp 'API key de OpenWeather: ' api_key
     echo
     [[ -n $api_key ]] || fallo 'Debes indicar una API key de OpenWeather.'
 fi
+
 export OPENWEATHER_API_KEY="$api_key"
+export DB_FILE="$raiz/WM_Central/water_management.db"
+
 broker=127.0.0.1:9092
 api=http://127.0.0.1:8080
 python=$(command -v python3) || fallo 'Falta python3.'
