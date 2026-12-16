@@ -69,5 +69,5 @@ def enviar():
 
 
 if __name__ == "__main__":
-    puerto = int(os.getenv("API_PORT", 8080))
+    puerto = int(os.getenv("PORT") or os.getenv("API_PORT", 8080))
     app.run(host="0.0.0.0", port=puerto, use_reloader=False, debug=False)
