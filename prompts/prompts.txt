@@ -5,14 +5,10 @@
 - Al reiniciar rápidamente tras pararlo, me sale el error "Address already in use". Que debo utilizar para que el puerto este disponible si reinicio rápido?
 - Como realizamos para conectar la información de wm_central a index.html
 - Mediante qué mecanismo deben conectarse api_central y central?
-wm_monitor.py:
 - Cómo establezco un timeout para un socket?
-wm_engine.py:
 - Dónde debería crear el hilo para escuchar al monitor y para el teclado?
 - Debo envolver la entrada de teclado input() con try-except? Qué tipo de excepción?
 - Qué debo modificar para que sea posible regar manualmente desde un menú en el engine?
-
-P2:
 - Cómo selecciono el directorio donde está el programa que debe ejecutarse en dockerfile?
 - Que paleta de colores piden en la práctica para usar en html en cada lugar
 - Que script debo utilizar para que aparezcan las estaciones
@@ -35,3 +31,4 @@ P2:
 - Como evito que wm_fo se bloquee cuando central no responda una peticion de riego?
 - Crea un script en bash para abrir varios contenedores Docker en terminales separadas y probar 5 estaciones con 5 operarios
 - Revisa el trabajo para comprobar que cubre los apartados pedidos de la práctica
+- Cómo obtengo la ip de los FO para mostrarlas en los Registros?
