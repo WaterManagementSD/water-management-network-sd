@@ -27,7 +27,8 @@ def handle_action():
     ip_origen = request.remote_addr
     if action == "START":
         duracion = int(datos.get("duration", 60))
-        central_instance.forzar_inicio_riego(ws_id, "WEB_ADMIN", duracion)
+        caudal = float(datos.get("flow", 10.0))
+        central_instance.forzar_inicio_riego(ws_id, "WEB_ADMIN", duracion, caudal)
         msg = f"Riego iniciado en {ws_id} por {duracion} segundos."
     elif action == "STOP":
         central_instance.forzar_bloqueo_estacion(ws_id)
@@ -54,6 +55,12 @@ def get_stations():
         clima_copia = dict(central_instance.clima_estaciones)
 
     for ws in estacionesBD:
+        token_bd = ws[7]
+        token_enmascarado = (
+            f"{token_bd[:4]}****{token_bd[-4:]}"
+            if token_bd and len(token_bd) >= 8
+            else ("****" if token_bd else None)
+        )
         estaciones.append({
             "id": ws[0],
             "location": ws[1],
@@ -63,7 +70,7 @@ def get_stations():
             "operator": ws[5],
             "registered": bool(ws[6]),
             "active": bool(ws[9]),
-            "token": ws[7],
+            "token": token_enmascarado,
             "token_status": "Activo" if ws[7] else "Sin token",
             "token_expiration": ws[8],
             "weather": clima_copia.get(ws[0])
@@ -180,7 +187,8 @@ def internal_registry_consulta(ws_id):
 
 @app.route('/internal/errors', methods=['GET'])
 def get_errors():
-    return jsonify(central_instance.errores_activos)
+    with central_instance.lock_errores:
+        return jsonify(list(central_instance.errores_activos))
 
 @app.route('/internal/audit', methods=['GET'])
 def get_audit():
@@ -209,18 +217,29 @@ class WM_Central:
         self.ultimo_stop_ts = {}
         self.hilo_peticiones = None
         self.hilo_telemetria = None
+        self.lock_errores = threading.Lock()
 
     def registrar_error_sistema(self, mensaje_error: str):
         print(f"[ALERTA SISTEMA] {mensaje_error}")
         entrada = {"timestamp": time.strftime("%H:%M:%S"), "message": mensaje_error}
-        if not any(e["message"] == mensaje_error for e in self.errores_activos):
-            self.errores_activos.insert(0, entrada)
-            self.errores_activos = self.errores_activos[:20]
-            database.registrarAuditoria("CENTRAL", "127.0.0.1", "SYSTEM_ERROR", mensaje_error)
+        with self.lock_errores:
+            if not any(e["message"] == mensaje_error for e in self.errores_activos):
+                self.errores_activos.insert(0, entrada)
+                self.errores_activos = self.errores_activos[:20]
+                database.registrarAuditoria("CENTRAL", "127.0.0.1", "SYSTEM_ERROR", mensaje_error)
 
-    def limpiar_error_ws(self, ws_id: str):
-        self.errores_activos = [e for e in self.errores_activos if f"WS {ws_id}" not in e["message"]]
-
+    def limpiar_error_ws(self, ws_id: str, texto: str = None):
+        with self.lock_errores:
+            if texto:
+                self.errores_activos = [
+                    e for e in self.errores_activos
+                    if not (f"WS {ws_id}" in e["message"] and texto in e["message"])
+                ]
+            else:
+                self.errores_activos = [
+                    e for e in self.errores_activos
+                    if f"WS {ws_id}" not in e["message"]
+                ]
     def iniciar(self):
         self.running = True
         database.iniciarBD()
@@ -248,7 +267,7 @@ class WM_Central:
                 op = input("Selecciona opción: ").strip()
                 if op == "1":
                     for ws in database.obtenerEstaciones():
-                        clave_st = "ACTIVA" if ws[8] else "SIN CLAVE"
+                        clave_st = "ACTIVA" if ws[9] else "SIN CLAVE"
                         print(f" - {ws[0]} | Ciudad: {ws[1]} | Estado: {ws[2]} | Reg: {bool(ws[6])} | Clave: {clave_st}")
                 elif op == "2":
                     ws_id = input("Introduce el ID de la WS a revocar (ej. WS-01): ").strip()
@@ -276,13 +295,14 @@ class WM_Central:
             self.hilo_telemetria.join(timeout=2.0)
 
     def revocar_clave_estacion(self, ws_id: str, origen: str):
-        exito = database.revocarClaveSimetrica(ws_id)
-        if exito:
-            self.enviar_orden_a_estacion(ws_id, "STOP")
-            database.registrarAuditoria(ws_id, origen, "KEY_REVOKED", f"Clave simétrica revocada para {ws_id}. Estación fuera de servicio")
-            self.registrar_error_sistema(f"WS {ws_id} no disponible. WS fuera de servicio (Clave revocada)")
-            return f"Clave de {ws_id} revocada. Estación marcada como OUT_OF_SERVICE"
-        return f"No se encontró la estación {ws_id}"
+        estacion = database.obtenerEstacion(ws_id)
+        if not estacion:
+            return f"No se encontró la estación {ws_id}"
+        self.enviar_orden_a_estacion(ws_id, "STOP")
+        database.revocarClaveSimetrica(ws_id)
+        database.registrarAuditoria(ws_id, origen, "KEY_REVOKED", f"Clave simétrica revocada para {ws_id}. Estación fuera de servicio")
+        self.registrar_error_sistema(f"WS {ws_id} no disponible. WS fuera de servicio (Clave revocada)")
+        return f"Clave de {ws_id} revocada. Estación marcada como OUT_OF_SERVICE"
     
     def escuchar_sockets(self):
         raw_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -367,6 +387,10 @@ class WM_Central:
             estacion = database.obtenerEstacion(ws_id)
             clave_simetrica = estacion[9] if (estacion and estacion[9]) else crypto_utils.generar_clave_simetrica()
             database.guardarClaveSimetrica(ws_id, clave_simetrica)
+            with self.lock_clima:
+                if ws_id in self.bloqueadas_por_clima or (estacion and estacion[10] == 1):
+                    self.bloqueadas_por_clima.add(ws_id)
+                    database.actualizarEstado(ws_id, "OUT_OF_SERVICE")
             self.limpiar_error_ws(ws_id)
             database.registrarAuditoria(ws_id, ip_cliente, "AUTH_SUCCESS", f"Estación {ws_id} autenticada. Clave simétrica asignada")
             print(f"[CENTRAL] Estación '{ws_id}' autenticada. Clave simétrica enviada")
@@ -374,7 +398,22 @@ class WM_Central:
         
         elif comando == "LEAK" and len(partesMensaje) >= 2:
             ws_id = partesMensaje[1]
-            database.actualizarEstado(ws_id, "LEAK")
+            estacion = database.obtenerEstacion(ws_id)
+            if estacion and estacion[2] == "WATERING":
+                op_actual = estacion[5]
+                vol_actual = estacion[4] or 0
+                database.finalizarRiegoEstacion(ws_id, status="LEAK")
+                if op_actual and self.producer:
+                    resumen = {
+                        "operator_id": op_actual,
+                        "ws_id": ws_id,
+                        "status": "FINISHED",
+                        "msg": f"Riego interrumpido por avería en {ws_id}. Volumen: {vol_actual} L."
+                    }
+                    self.producer.produce('wm-responses', value=json.dumps(resumen).encode('utf-8'), callback=self.delivery_report)
+                    self.producer.poll(0)
+            else:
+                database.actualizarEstado(ws_id, "LEAK")
             database.registrarAuditoria(ws_id, ip_cliente, "LEAK_DETECTED", f"Fuga detectada en {ws_id}")
             self.registrar_error_sistema(f"WS {ws_id} no disponible. Fuga detectada")
             return f"ACK_LEAK{protocol.SEP}{ws_id}", ws_id
@@ -384,7 +423,7 @@ class WM_Central:
             estacion = database.obtenerEstacion(ws_id)
             with self.lock_clima:
                 bloqueada_clima = ws_id in self.bloqueadas_por_clima
-            if estacion and estacion[9] and not bloqueada_clima and estacion[2] != "WATERING":
+            if estacion and estacion[9] and not bloqueada_clima and estacion[2] in ("LEAK", "DISCONNECTED"):
                 database.actualizarEstado(ws_id, "AVAILABLE")
                 self.limpiar_error_ws(ws_id)
                 database.registrarAuditoria(ws_id, ip_cliente, "WS_RECOVERED", f"Avería resuelta en {ws_id}. Estado -> AVAILABLE")
@@ -407,7 +446,8 @@ class WM_Central:
             self.registrar_error_sistema(msg_error)
             database.registrarAuditoria(ws_id, "KAFKA", "DECRYPT_ERROR", msg_error)
             return None
-        self.limpiar_error_ws(ws_id)
+        self.limpiar_error_ws(ws_id, "Mensajes no comprensibles")
+        self.limpiar_error_ws(ws_id, "Sin clave activa")
         return json.loads(texto)
 
     def configurar_productor(self):
