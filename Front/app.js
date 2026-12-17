@@ -66,7 +66,7 @@ function badge(status){
 }
 function table(rows){
   const stations=view==='stations';
-  const columns=stations?['Estación','Estado','Caudal','Volumen','Operario','Clima','Órdenes','']:['Operario','Nombre','Actividad','Estación'];
+  const columns=stations?['Estación','Estado','Caudal','Volumen','Operario','Clima','Órdenes','']:['Operario','Actividad','Estación'];
   const grid=node('table');
   const head=grid.createTHead().insertRow();
   columns.forEach(c=>head.append(node('th',c)));
@@ -80,7 +80,7 @@ function table(rows){
       return td;
     }
     if(!stations){
-      cell(node('b',w.id));cell(w.name&&w.name!==w.id?w.name:'—');cell(badge(w.status));cell(w.ws_id||'—');
+      cell(node('b',w.id));cell(badge(w.status));cell(w.ws_id||'—');
       continue;
     }
     tr.dataset.id=w.id;
@@ -179,6 +179,33 @@ function details(){
   ];
   for(const [key,value] of fields){
     const row=node('div');row.append(node('dt',key),node('dd',value||'—'));dl.append(row);
+  }
+  if(w.status==='DISCONNECTED'){
+    const del=node('button','Eliminar estación','danger-btn');
+    del.type='button';
+    del.onclick=async()=>{
+      if(!confirm('¿Eliminar la estación '+w.id+' de la base de datos?'))return;
+      del.disabled=true;
+      del.textContent='Eliminando…';
+      try{
+        const response=await fetch('/api/action',{
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({ws_id:w.id,action:'DELETE'}),
+          signal:AbortSignal.timeout(8000)
+        });
+        const result=await response.json();
+        eventLog(w.id+' · '+(result.msg||(response.ok?'Estación eliminada.':'No se pudo eliminar.')));
+        if(response.ok){$('detail').close();refresh();return;}
+        alert(result.msg||'No se pudo eliminar la estación.');
+      }catch{
+        alert('No se pudo contactar con la central.');
+      }
+      del.disabled=false;
+      del.textContent='Eliminar estación';
+    };
+    $('info').replaceChildren(dl,del);
+    return;
   }
   $('info').replaceChildren(dl);
 }

@@ -123,3 +123,5 @@ footer{padding:12px 16px;font-size:11px}
  .controls{display:grid;grid-template-columns:1fr 1fr}
  .controls button{height:38px}
 }
+.danger-btn{width:100%;margin-top:8px;background:#ffebed;color:#b2273c;border-color:#efc0c6;font-weight:600}
+.danger-btn:hover{background:#ffdbe0}

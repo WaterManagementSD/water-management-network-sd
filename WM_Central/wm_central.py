@@ -42,6 +42,10 @@ def handle_action():
         msg = f"Orden enviada: Caudal ajustado en {ws_id} a {flowNuevo} L/min."
     elif action == "REVOKE_KEY":
         msg = central_instance.revocar_clave_estacion(ws_id, ip_origen)
+    elif action == "DELETE":
+        ok, msg = central_instance.eliminar_estacion(ws_id, ip_origen)
+        if not ok:
+            return jsonify({"msg": msg}), 400
     else:
         return jsonify({"msg": "Acción desconocida"}), 400
     return jsonify({"msg": msg})
@@ -303,6 +307,23 @@ class WM_Central:
         database.registrarAuditoria(ws_id, origen, "KEY_REVOKED", f"Clave simétrica revocada para {ws_id}. Estación fuera de servicio")
         self.registrar_error_sistema(f"WS {ws_id} no disponible. WS fuera de servicio (Clave revocada)")
         return f"Clave de {ws_id} revocada. Estación marcada como OUT_OF_SERVICE"
+
+    def eliminar_estacion(self, ws_id: str, origen: str):
+        estacion = database.obtenerEstacion(ws_id)
+        if not estacion:
+            return False, f"Estación {ws_id} no encontrada."
+        if estacion[2] != "DISCONNECTED":
+            return False, f"Solo se puede eliminar {ws_id} si está DISCONNECTED (estado actual: {estacion[2]})."
+        exito = database.bajaRegistroEstacion(ws_id)
+        if exito:
+            with self.lock_clima:
+                self.clima_estaciones.pop(ws_id, None)
+                self.bloqueadas_por_clima.discard(ws_id)
+                self.bloqueo_climatico_pendiente.discard(ws_id)
+            self.limpiar_error_ws(ws_id)
+            database.registrarAuditoria(ws_id, origen, "WS_DELETED", f"Estación {ws_id} eliminada desde el panel web.")
+            return True, f"Estación {ws_id} eliminada de la base de datos."
+        return False, f"No se pudo eliminar la estación {ws_id}."
     
     def escuchar_sockets(self):
         raw_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
