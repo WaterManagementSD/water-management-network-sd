@@ -19,7 +19,7 @@ https://vmregistry-production.up.railway.app
 WEB:
 https://front-production-29381b29.up.railway.app
 
-
+Clave OpenWeather:
 252b02b4dea7fd4d120b774264320897
 
 
