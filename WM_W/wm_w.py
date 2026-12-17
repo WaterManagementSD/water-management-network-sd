@@ -187,13 +187,12 @@ class WM_W:
 
             print("\n--- Estado meteorológico de las estaciones ---")
             for ws_id, info in self.estado_clima.items():
-                marca = " [CIUDAD MODIFICADA]" if ws_id in self.ciudades_override else ""
                 estado = "ALERTA" if info["alert"] else "OK"
                 pendiente = self.ultimo_envio.get(ws_id) != info
                 envio = " [PENDIENTE DE ENVÍO]" if pendiente else ""
 
                 print(
-                    f"{ws_id} | Ciudad: {info['city']}{marca} | "
+                    f"{ws_id} | Ciudad: {info['city']} | "
                     f"Temp: {info['temp_c']} °C | Clima: {info['condition']} | "
                     f"Estado: {estado}{envio}"
                 )
