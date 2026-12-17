@@ -11,6 +11,8 @@ wm_engine.py:
 - Dónde debería crear el hilo para escuchar al monitor y para el teclado?
 - Debo envolver la entrada de teclado input() con try-except? Qué tipo de excepción?
 - Qué debo modificar para que sea posible regar manualmente desde un menú en el engine?
+
+P2:
 - Cómo selecciono el directorio donde está el programa que debe ejecutarse en dockerfile?
 - Que paleta de colores piden en la práctica para usar en html en cada lugar
 - Que script debo utilizar para que aparezcan las estaciones
@@ -24,3 +26,12 @@ wm_engine.py:
 - Qué debo modificar de la web para que en el desplegable salga la opción eliminar una estación registrada?
 - Modifica el estilo de la web para que quede más profesional.
 .Cómo adapto el compose.yml a la práctica 2?
+- Que cifrado debería utilizar para la práctica?
+- Como puedo generar certificados autofirmados?
+- Me sale Unkown topic al levantar WM_Central, que significa y que esta mal?
+- Que hace threading.lock y como lo uso?
+- Como puedo probar un endpoint HTTPS con certificado sin que falle SSL?
+- En railway no me deja poner el volumen en WM_Central y en WM_registry, que hago?
+- Como evito que wm_fo se bloquee cuando central no responda una peticion de riego?
+- Crea un script en bash para abrir varios contenedores Docker en terminales separadas y probar 5 estaciones con 5 operarios
+- Revisa el trabajo para comprobar que cubre los apartados pedidos de la práctica
