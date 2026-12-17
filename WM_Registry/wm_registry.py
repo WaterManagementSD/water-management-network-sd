@@ -12,12 +12,18 @@ except ImportError:
 app = Flask(__name__)
 CENTRAL_URL = os.environ.get("CENTRAL_URL")
 
+
+def ip_cliente():
+    return request.headers.get("X-Forwarded-For", request.remote_addr or "desconocida").split(",")[0].strip()
+
+
 @app.route('/api/registry', methods=['POST', 'PUT'])
 def registrar_ws():
     datos = request.get_json(silent=True)
+    ip_origen = ip_cliente()
     if not datos or 'ws_id' not in datos or 'location' not in datos:
         if not CENTRAL_URL:
-            database.registrarAuditoria(actor="DESCONOCIDO", ip_address=request.remote_addr, event_type="REGISTRY_FAIL", description="Intento de registro con invalidez")
+            database.registrarAuditoria(actor="DESCONOCIDO", ip_address=ip_origen, event_type="REGISTRY_FAIL", description="Intento de registro con invalidez")
         return jsonify({"error": "Se requieren los campos 'ws_id' y 'location'"}), 400
 
     ws_id = datos['ws_id'].strip()
@@ -29,7 +35,7 @@ def registrar_ws():
         try:
             r = requests.post(
                 f"{CENTRAL_URL}/internal/registry/alta",
-                json={"ws_id": ws_id, "location": location, "auth_token": auth_token, "ttl_minutes": ttl, "ip_address": request.remote_addr},
+                json={"ws_id": ws_id, "location": location, "auth_token": auth_token, "ttl_minutes": ttl, "ip_address": ip_origen},
                 timeout=5
             )
             if r.status_code != 201:
@@ -40,7 +46,7 @@ def registrar_ws():
     else:
         expira = database.altaRegistroEstacion(ws_id, location, auth_token, ttl)
         if expira:
-            database.registrarAuditoria(actor=ws_id, ip_address=request.remote_addr, event_type="REGISTRY_SUCCESS", description=f"Estación {ws_id} dada de alta en '{location}' por HTTPS.")
+            database.registrarAuditoria(actor=ws_id, ip_address=ip_origen, event_type="REGISTRY_SUCCESS", description=f"Estación {ws_id} dada de alta en '{location}' por HTTPS.")
 
     if expira:
         print(f"[REGISTRY] Estación {ws_id} registrada exitosamente en '{location}' con token emitido.")
@@ -58,18 +64,19 @@ def registrar_ws():
 @app.route('/api/registry/<ws_id>', methods=['DELETE'])
 def dar_baja_ws(ws_id):
     ws_id = ws_id.strip()
+    ip_origen = ip_cliente()
     if CENTRAL_URL:
         try:
-            r = requests.delete(f"{CENTRAL_URL}/internal/registry/baja/{ws_id}", json={"ip_address": request.remote_addr}, timeout=5)
+            r = requests.delete(f"{CENTRAL_URL}/internal/registry/baja/{ws_id}", json={"ip_address": ip_origen}, timeout=5)
             exito = (r.status_code == 200)
         except Exception as e:
             return jsonify({"error": f"No se pudo contactar con Central: {e}"}), 502
     else:
         exito = database.bajaRegistroEstacion(ws_id)
         if exito:
-            database.registrarAuditoria(actor=ws_id, ip_address=request.remote_addr, event_type="UNREGISTRY_SUCCESS", description=f"Estación {ws_id} dada de baja del sistema")
+            database.registrarAuditoria(actor=ws_id, ip_address=ip_origen, event_type="UNREGISTRY_SUCCESS", description=f"Estación {ws_id} dada de baja del sistema")
         else:
-            database.registrarAuditoria(actor=ws_id, ip_address=request.remote_addr, event_type="UNREGISTRY_FAIL", description=f"Intento fallido de baja, estación {ws_id} no encontrada")
+            database.registrarAuditoria(actor=ws_id, ip_address=ip_origen, event_type="UNREGISTRY_FAIL", description=f"Intento fallido de baja, estación {ws_id} no encontrada")
 
     if exito:
         print(f"[REGISTRY] Baja exitosa: {ws_id}")

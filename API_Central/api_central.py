@@ -11,11 +11,14 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 
 def consultar(recurso, datos=None):
+    ip_cliente = request.headers.get("X-Forwarded-For", request.remote_addr).split(",")[0].strip()
     try:
         respuesta = requests.request(
             "GET" if datos is None else "POST",
             f"{CENTRAL}/internal/{recurso}",
-            json=datos, timeout=(1, 3),
+            json=datos,
+            headers={"X-Forwarded-For": ip_cliente},
+            timeout=(1, 3),
         )
         return jsonify(respuesta.json()), respuesta.status_code
     except requests.Timeout:

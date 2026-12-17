@@ -3,6 +3,7 @@ import threading
 import time
 import json
 from confluent_kafka import Producer, Consumer, KafkaError, KafkaException
+import socket
 
 class WM_FO:
     def __init__(self, broker_address: str, operator_id:str):
@@ -18,6 +19,7 @@ class WM_FO:
         self.ultimo_estado_respuesta = None
         self.ignorar_telemetria = False
         self.hilo_kafka = None
+        self.ip_local = self.obtener_ip_local()
 
     def iniciar(self):
         self.running = True
@@ -26,6 +28,14 @@ class WM_FO:
         self.hilo_kafka.start()
         self.mostrar_menu()
 
+    def obtener_ip_local(self) -> str:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("8.8.8.8", 80))
+                return s.getsockname()[0]
+        except OSError:
+            return socket.gethostbyname(socket.gethostname())
+    
     def configurar_kafka(self):
         try:
             self.producer = Producer({'bootstrap.servers': self.broker_address})
@@ -173,14 +183,15 @@ class WM_FO:
             "operator_id": self.operator_id,
             "ws_id": ws_id,
             "duration": duracion,
-            "flow": caudal
+            "flow": caudal,
+            "ip": self.ip_local
         }
         self.producer.produce('wm-requests', value=json.dumps(peticion).encode('utf-8'), callback=self.delivery_report)
         self.producer.flush()
         print(f"[OPERARIO] Petición enviada a Central. Esperando validación...")
 
     def listar_estaciones(self):
-        peticion = {"action": "LIST", "operator_id": self.operator_id}
+        peticion = {"action": "LIST", "operator_id": self.operator_id, "ip": self.ip_local}
         self.producer.produce('wm-requests', value=json.dumps(peticion).encode('utf-8'), callback=self.delivery_report)
         self.producer.flush()
         print(f"[OPERARIO] Solicitud de listado de estaciones enviada a Central.")

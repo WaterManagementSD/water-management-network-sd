@@ -18,27 +18,31 @@ log = logging.getLogger('werkzeug')
 log.setLevel(logging.ERROR)
 app = Flask(__name__)
 
+def obtener_ip_http():
+    return request.headers.get("X-Forwarded-For", request.remote_addr or "desconocida").split(",")[0].strip()
+
 @app.route('/internal/action', methods=['POST'])
 def handle_action():
     datos = request.get_json(silent=True) or {}
     
     ws_id = datos.get("ws_id")
     action = datos.get("action")
-    ip_origen = request.remote_addr
+    ip_origen = obtener_ip_http()
     if action == "START":
         duracion = int(datos.get("duration", 60))
         caudal = float(datos.get("flow", 10.0))
-        central_instance.forzar_inicio_riego(ws_id, "WEB_ADMIN", duracion, caudal)
+        central_instance.forzar_inicio_riego(ws_id, "WEB_ADMIN", duracion, caudal, ip_origen)
         msg = f"Riego iniciado en {ws_id} por {duracion} segundos."
     elif action == "STOP":
-        central_instance.forzar_bloqueo_estacion(ws_id)
+        central_instance.forzar_bloqueo_estacion(ws_id, ip_origen)
         msg = f"Riego detenido y estación {ws_id} bloqueada."
     elif action == "ACTIVATE":
-        central_instance.forzar_activación_estacion(ws_id)
+        central_instance.forzar_activación_estacion(ws_id, ip_origen)
         msg = f"Estación {ws_id} activada."
     elif action == "SET_FLOW":
         flowNuevo = float(datos.get("flow", 10.0))
         central_instance.enviar_orden_a_estacion(ws_id, "SET_FLOW", flow=flowNuevo)
+        database.registrarAuditoria("WEB_ADMIN", ip_origen, "SET_FLOW", f"Caudal ajustado en {ws_id} a {flowNuevo} L/min")
         msg = f"Orden enviada: Caudal ajustado en {ws_id} a {flowNuevo} L/min."
     elif action == "REVOKE_KEY":
         msg = central_instance.revocar_clave_estacion(ws_id, ip_origen)
@@ -126,7 +130,7 @@ def post_weather_alert():
     temp_c = float(datos.get("temp_c", 20.0))
     condition = datos.get("condition", "Despejado")
     alert = bool(datos.get("alert", False))
-    ip_origen = request.remote_addr
+    ip_origen = obtener_ip_http()
 
     ok, msg = central_instance.procesar_clima_estacion(ws_id, city, temp_c, condition, alert, ip_origen)
     if not ok:
@@ -222,6 +226,7 @@ class WM_Central:
         self.hilo_peticiones = None
         self.hilo_telemetria = None
         self.lock_errores = threading.Lock()
+        self.ip_estaciones = {}
 
     def registrar_error_sistema(self, mensaje_error: str):
         print(f"[ALERTA SISTEMA] {mensaje_error}")
@@ -389,7 +394,7 @@ class WM_Central:
         finally:
             if ws_id:
                 database.actualizarEstado(ws_id, "DISCONNECTED")
-                database.registrarAuditoria(ws_id, ip_cliente, "WS_DISCONNETED", f"Estación {ws_id} desconectada")
+                database.registrarAuditoria(ws_id, ip_cliente, "WS_DISCONNECTED", f"Estación {ws_id} desconectada")
                 print(f"[CENTRAL] Estación {ws_id} marcada como DISCONNECTED en la BD.")
             client_socket.close()
         
@@ -415,6 +420,7 @@ class WM_Central:
             self.limpiar_error_ws(ws_id)
             database.registrarAuditoria(ws_id, ip_cliente, "AUTH_SUCCESS", f"Estación {ws_id} autenticada. Clave simétrica asignada")
             print(f"[CENTRAL] Estación '{ws_id}' autenticada. Clave simétrica enviada")
+            self.ip_estaciones[ws_id] = ip_cliente
             return f"AUTH_OK{protocol.SEP}{clave_simetrica}", ws_id
         
         elif comando == "LEAK" and len(partesMensaje) >= 2:
@@ -465,7 +471,8 @@ class WM_Central:
         if texto is None:
             msg_error = f"Imposible conectar con WS {ws_id}. Mensajes no comprensibles"
             self.registrar_error_sistema(msg_error)
-            database.registrarAuditoria(ws_id, "KAFKA", "DECRYPT_ERROR", msg_error)
+            ip_ws = self.ip_estaciones.get(ws_id, "KAFKA")
+            database.registrarAuditoria(ws_id, ip_ws, "DECRYPT_ERROR", msg_error)
             return None
         self.limpiar_error_ws(ws_id, "Mensajes no comprensibles")
         self.limpiar_error_ws(ws_id, "Sin clave activa")
@@ -532,8 +539,9 @@ class WM_Central:
                     if accion == "REQUEST":
                         duracion = datos.get("duration", 60)
                         caudal = datos.get("flow", 10.0)
-                        database.registrarAuditoria(operator_id, "KAFKA_FO", "WATER_REQUEST", f"Operario {operator_id} solicita riego en {ws_id} ({duracion}s, {caudal}L/min)")
-                        self.manejar_peticion_riego(operator_id, ws_id, duracion, caudal)
+                        ip_origen = datos.get("ip") or self.ip_estaciones.get(ws_id, "KAFKA_FO")
+                        database.registrarAuditoria(operator_id, ip_origen, "WATER_REQUEST", f"Operario {operator_id} solicita riego en {ws_id} ({duracion}s, {caudal}L/min)")
+                        self.manejar_peticion_riego(operator_id, ws_id, duracion, caudal, ip_origen)
                     elif accion == "LIST":
                         estacionesBD = database.obtenerEstaciones()
                         lista = [{"id": ws[0], "location": ws[1], "status": ws[2]} for ws in estacionesBD]
@@ -543,8 +551,9 @@ class WM_Central:
                             self.producer.poll(0)
                     elif accion == "START_REJECTED":
                         motivo = datos["reason"]
+                        ip_ws = datos.get("ip") or self.ip_estaciones.get(ws_id, "KAFKA_WS")
                         database.registrarRechazoInicio(ws_id, operator_id, motivo)
-                        database.registrarAuditoria(ws_id, "KAFKA_WS", "START_REJECTED", f"Estación {ws_id} rechazó riego: {motivo}")
+                        database.registrarAuditoria(ws_id, ip_ws, "START_REJECTED", f"Estación {ws_id} rechazó riego: {motivo}")
                         print(f"\n[CENTRAL] Riego RECHAZADO en {ws_id} | Operario: {operator_id} | Motivo: {motivo}")
                         motivos = {
                             "DISCONNECTED": "Monitor desconectado",
@@ -570,6 +579,7 @@ class WM_Central:
                             self.ultimo_stop_ts[ws_id] = ts_stop
                         volumen = datos.get("accumulated_volume", 0)
                         reason = datos.get("reason", "COMPLETED")
+                        ip_ws = datos.get("ip") or self.ip_estaciones.get(ws_id, "KAFKA_WS")
 
                         if reason == "DISCONNECTED":
                             database.finalizarRiegoEstacion(ws_id, status="DISCONNECTED")
@@ -598,7 +608,7 @@ class WM_Central:
                             else:
                                 msg_fo = f"Riego completado. Volumen: {volumen:.2f} L."
 
-                            database.registrarAuditoria(ws_id, "KAFKA_WS", "WATER_STOP", msg_fo)
+                        database.registrarAuditoria(ws_id, ip_ws, "WATER_STOP", msg_fo)
                         print(f"\n[CENTRAL] Riego FINALIZADO en {ws_id} | Operario: {operator_id} | Motivo: {reason} | Volumen: {volumen:.2f} L")
                         resumen = {
                             "operator_id": operator_id,
@@ -645,7 +655,7 @@ class WM_Central:
         finally:
             consumer.close()
 
-    def manejar_peticion_riego(self, operator_id: str, ws_id: str, duracion: int, caudal: float = 10.0):
+    def manejar_peticion_riego(self, operator_id: str, ws_id: str, duracion: int, caudal: float = 10.0, ip_origen: str = "KAFKA_FO"):
         estacion = database.obtenerEstacion(ws_id)
         respuesta_fo = {"operator_id": operator_id, "ws_id": ws_id, "status": "DENIED", "msg": ""}
         if not estacion:
@@ -665,6 +675,11 @@ class WM_Central:
                 respuesta_fo["msg"] = motivo
                 self.enviar_orden_a_estacion(ws_id, "START", duration=duracion, operator_id=operator_id, flow=caudal)
                 print(f"\n[CENTRAL] Riego INICIADO en {ws_id} | Operario: {operator_id} | Caudal: {caudal} L/min | Duración: {duracion}s")
+
+        if respuesta_fo["status"] == "APPROVED":
+            database.registrarAuditoria(operator_id, ip_origen, "WATER_APPROVED", respuesta_fo["msg"])
+        else:
+            database.registrarAuditoria(operator_id, ip_origen, "WATER_DENIED", respuesta_fo["msg"])
 
         if self.producer:
             self.producer.produce('wm-responses', value=json.dumps(respuesta_fo).encode('utf-8'), callback=self.delivery_report)
@@ -687,30 +702,30 @@ class WM_Central:
             self.producer.produce('wm-orders', value=json.dumps(sobre).encode('utf-8'), callback=self.delivery_report)
             self.producer.poll(0)
 
-    def forzar_inicio_riego(self, ws_id: str, operator_id: str, duracion: int = 60, caudal: float = 10.0):
-        self.manejar_peticion_riego("CENTRAL_ADMIN", ws_id, duracion, caudal)
+    def forzar_inicio_riego(self, ws_id: str, operator_id: str, duracion: int = 60, caudal: float = 10.0, ip_origen: str = "API_CENTRAL"):
+        self.manejar_peticion_riego("CENTRAL_ADMIN", ws_id, duracion, caudal, ip_origen)
 
-    def forzar_bloqueo_estacion(self, ws_id: str):
+    def forzar_bloqueo_estacion(self, ws_id: str, ip_origen: str = "API_CENTRAL"):
         estacion = database.obtenerEstacion(ws_id)
         if not estacion:
             return f"Error: Estación {ws_id} no encontrada."
         estado_actual = estacion[2]
         if estado_actual in ["AVAILABLE", "WATERING", "LEAK"]:
             database.finalizarRiegoEstacion(ws_id, status="OUT_OF_SERVICE")
-            database.registrarAuditoria("ADMIN", "API_CENTRAL", "WS_BLOCKED", f"Estación {ws_id} bloqueada manualmente")
+            database.registrarAuditoria("ADMIN", ip_origen, "WS_BLOCKED", f"Estación {ws_id} bloqueada manualmente")
             self.enviar_orden_a_estacion(ws_id, "STOP")
             return f"Estación {ws_id} bloqueada correctamente."
         else:
             return f"Acción denegada: La estación ya está {estado_actual}."
 
-    def forzar_activación_estacion(self, ws_id: str):
+    def forzar_activación_estacion(self, ws_id: str, ip_origen: str = "API_CENTRAL"):
         estacion = database.obtenerEstacion(ws_id)
         if not estacion:
             return f"Error: Estación {ws_id} no encontrada."
         estado_actual = estacion[2]
         if estado_actual == "OUT_OF_SERVICE" and estacion[9]:
             database.actualizarEstado(ws_id, "AVAILABLE")
-            database.registrarAuditoria("ADMIN", "API_CENTRAL", "WS_ACTIVATED", f"Estación {ws_id} reactivada manualmente.")
+            database.registrarAuditoria("ADMIN", ip_origen, "WS_ACTIVATED", f"Estación {ws_id} reactivada manualmente.")
             self.enviar_orden_a_estacion(ws_id, "ACTIVATE")
             return f"Estación {ws_id} activada correctamente."
         else:
