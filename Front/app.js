@@ -274,9 +274,10 @@ function centralEvents(rows){
       throw Error('Evento inválido');
     const stamp=Date.parse(row.timestamp.replace(' ','T'));
     if(!Number.isFinite(stamp))throw Error('Fecha de evento inválida');
+    const who = row.ip ? `${row.actor} (${row.ip})` : row.actor;
     events.set(String(row.id),{
       id:String(row.id),stamp,time:row.timestamp,
-      message:[row.actor,row.event_type,row.description].join(' · ')
+      message:[who,row.event_type,row.description].join(' · ')
     });
   }
   return [...events.values()];

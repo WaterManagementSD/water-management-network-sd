@@ -28,6 +28,7 @@ class WM_WS_E:
         self.evento_respuesta_manual = threading.Event()
         self.ultima_respuesta_manual = None
         self.manual_req_operator = None
+        self.ip_local = self.obtener_ip_local()
         
     def iniciar(self):
         self.running = True
@@ -103,7 +104,13 @@ class WM_WS_E:
             if self.client_socket:
                 self.client_socket.close()
             self.client_socket = None
-
+    def obtener_ip_local(self) -> str:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("8.8.8.8", 80))
+                return s.getsockname()[0]
+        except OSError:
+            return socket.gethostbyname(socket.gethostname())
     def obtener_clave_activa(self) -> str | None:
         if not self.clave_simetrica:
             return None
@@ -248,7 +255,9 @@ class WM_WS_E:
         clave = self.obtener_clave_activa()
         if not self.producer or not clave:
             return
-        cifrado = crypto_utils.cifrar_mensaje(json.dumps(payload_dict), clave)
+        payload_con_ip = dict(payload_dict)
+        payload_con_ip.setdefault("ip", self.ip_local)
+        cifrado = crypto_utils.cifrar_mensaje(json.dumps(payload_con_ip), clave)
         sobre = {"ws_id": self.ws_id, "encrypted_payload": cifrado}
         self.producer.produce(topic, value=json.dumps(sobre).encode("utf-8"), callback=self.delivery_report)
         if flush:
