@@ -219,26 +219,13 @@ class WM_W:
             "Se aplicará en el próximo ciclo."
         )
 
-    def restaurar_ciudad(self):
-        ws_id = input("Introduce el ID de la estación a restaurar: ").strip()
-        if not self.estacion_existe(ws_id):
-            return
-
-        with self.lock:
-            ciudad_anterior = self.ciudades_override.pop(ws_id, None)
-
-        if ciudad_anterior is None:
-            print(f"[WM_W] {ws_id} ya usaba su ciudad original.")
-        else:
-            print(f"[WM_W] Restaurada la ciudad original de {ws_id}.")
 
     def mostrar_menu(self):
         while self.running:
             print("\n=== OFICINA METEOROLÓGICA (WM_W) ===")
             print("1. Ver estado meteorológico de las estaciones")
             print("2. Cambiar ciudad de una estación")
-            print("3. Restaurar ciudad original de una estación")
-            print("4. Salir")
+            print("3. Salir")
 
             opcion = input("Selecciona una opción: ").strip()
 
@@ -247,12 +234,10 @@ class WM_W:
             elif opcion == "2":
                 self.cambiar_ciudad()
             elif opcion == "3":
-                self.restaurar_ciudad()
-            elif opcion == "4":
                 print("[WM_W] Cerrando módulo meteorológico...")
                 self.running = False
             else:
-                print("[WM_W] Opción no válida. Elige 1, 2, 3 o 4.")
+                print("[WM_W] Opción no válida. Elige 1, 2 o 3.")
 
 
 def main():
