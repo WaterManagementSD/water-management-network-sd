@@ -17,11 +17,12 @@ class WM_WS_M:
         self.central_socket = None
         self.running = False
         self.server_socket = None
-        self.estado_anterior = None
+        self.estado_anterior = "KO"
         self.token = None
         self.clave_simetrica = None
         self.autenticado = False
         self.engine_socket = None
+        self.reautenticar_manual = False
     
 
     def iniciar(self):
@@ -56,6 +57,11 @@ class WM_WS_M:
             self.server_socket.close()
         if self.central_socket:
             self.central_socket.close()
+        if self.engine_socket:
+            try:
+                self.engine_socket.close()
+            except OSError:
+                pass
 
     def registrarse_en_registry(self):
         try:
@@ -95,6 +101,7 @@ class WM_WS_M:
         if not self.token:
             print("[MONITOR] No hay token asignado. Regístrese primero en WM_Registry.")
             return
+        self.reautenticar_manual = True
         self.autenticado = False
         self.clave_simetrica = None
         if self.central_socket:
@@ -113,7 +120,8 @@ class WM_WS_M:
             if not self.token:
                 time.sleep(1)
                 continue
-
+            
+            self.reautenticar_manual = False
             try:
                 with socket.create_connection(self.central_address, timeout=4) as raw, \
                         ssl_context.wrap_socket(raw, server_hostname=self.central_address[0]) as sock:
@@ -123,7 +131,7 @@ class WM_WS_M:
                         motivo = respuesta.split("#", 1)[1] if "#" in respuesta else "Denegado"
                         print(f"[MONITOR] Autenticación rechazada por Central: {motivo}")
                         self.autenticado = False
-                        time.sleep(4)
+                        self.token = None
                         continue
 
                     prefijo, _, clave = respuesta.partition("#")
@@ -153,10 +161,13 @@ class WM_WS_M:
                             raise ConnectionError("Central cerró la conexión")
             except OSError:
                 if self.running:
-                    print("[MONITOR] ERROR: Imposible conectar con WM_Central.")
                     self.autenticado = False
                     self.clave_simetrica = None
-                    time.sleep(3)
+                    if self.reautenticar_manual or not self.token:
+                        self.reautenticar_manual = False
+                    else:
+                        print("[MONITOR] ERROR: Imposible conectar con WM_Central.")
+                        time.sleep(3)
             finally:
                 self.central_socket = None
 
@@ -209,6 +220,9 @@ class WM_WS_M:
                 try:
                     datos = client_socket.recv(1024)
                 except socket.timeout:
+                    if self.estado_anterior != "KO":
+                        print(f"[MONITOR] Timeout esperando respuesta de {addr}. Notificando LEAK a CENTRAL...")
+                        self.estado_anterior = "KO"
                     continue
 
                 if not datos:
