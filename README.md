@@ -14,7 +14,7 @@ Central:
 junction.proxy.rlwy.net:51226
 
 Registry:
-https://wmregistry-production.up.railway.app
+https://vmregistry-production.up.railway.app
 
 WEB:
 https://front-production-29381b29.up.railway.app
