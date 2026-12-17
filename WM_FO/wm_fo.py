@@ -13,11 +13,17 @@ class WM_FO:
         self.consumer = None
         self.estacion = None
         self.evento_fin_riego = threading.Event()
+        self.evento_respuesta_inicio = threading.Event()
+        self.evento_lista = threading.Event()
+        self.ultimo_estado_respuesta = None
+        self.ignorar_telemetria = False
+        self.hilo_kafka = None
 
     def iniciar(self):
         self.running = True
         self.configurar_kafka()
-        threading.Thread(target=self.escuchar_kafka, daemon=True).start()
+        self.hilo_kafka = threading.Thread(target=self.escuchar_kafka, daemon=True)
+        self.hilo_kafka.start()
         self.mostrar_menu()
 
     def configurar_kafka(self):
@@ -27,7 +33,9 @@ class WM_FO:
                 'bootstrap.servers': self.broker_address,
                 'group.id': f'fo-group-{self.operator_id}',
                 'auto.offset.reset': 'latest',
-                'enable.auto.commit': True
+                'enable.auto.commit': False,
+                'session.timeout.ms': 6000,
+                'heartbeat.interval.ms': 2000
             })
             self.consumer.subscribe(['wm-responses', 'wm-telemetry-fo'])
             print(f"[OPERARIO {self.operator_id}] Conectado a Kafka en {self.broker_address}")
@@ -45,41 +53,59 @@ class WM_FO:
     def escuchar_kafka(self):
         try:
             while self.running:
-                msg = self.consumer.poll(timeout=1.0)
+                msg = self.consumer.poll(timeout=0.5)
                 if msg is None:
                     continue
-                
+
                 if msg.error():
-                    if msg.error().code() == KafkaError._PARTITION_EOF:
-                        print('End of partition reached {0}/{1}'.format(msg.topic(), msg.partition()))
-                    elif msg.error():
-                        raise KafkaException(msg.error())
-                else:
-                    datos = json.loads(msg.value().decode('utf-8'))
-                    topic = msg.topic()
-                    if topic == 'wm-responses':
-                        if datos.get("operator_id") == self.operator_id:
-                            estado = datos.get("status")
-                            if estado == "LIST":
-                                print("\n--- Estaciones disponibles ---")
-                                for st in datos.get("data", []):
-                                    print(f"ID: {st['id']} | Ubicación: {st['location']} | Estado: {st['status']}")
-                                print("------------------------------")
+                    if msg.error().code() in (KafkaError._PARTITION_EOF, KafkaError.UNKNOWN_TOPIC_OR_PART):
+                        time.sleep(0.5)
+                        continue
+                    print(f"[OPERARIO {self.operator_id}] Error Kafka: {msg.error()}")
+                    time.sleep(1)
+                    continue
+
+                datos = json.loads(msg.value().decode('utf-8'))
+                topic = msg.topic()
+
+                if topic == 'wm-responses':
+                    if datos.get("operator_id") == self.operator_id:
+                        estado = datos.get("status")
+                        if estado == "LIST":
+                            print("\n--- Estaciones disponibles ---")
+                            for st in datos.get("data", []):
+                                print(f"ID: {st['id']} | Ubicación: {st['location']} | Estado: {st['status']}")
+                            print("------------------------------")
+                            self.evento_lista.set()
+                        else:
+                            mensaje = datos.get("msg")
+                            ws_id = datos.get("ws_id")
+                            print(f"\n>[RESPUESTA CENTRAL] {estado}: {mensaje} (Estación {ws_id})<")
+                            self.ultimo_estado_respuesta = estado
+                            if estado == "APPROVED":
+                                self.estacion = ws_id
+                                self.ignorar_telemetria = False
+                                self.evento_respuesta_inicio.set()
+                            elif estado == "DENIED":
+                                self.estacion = None
+                                self.evento_respuesta_inicio.set()
                                 self.evento_fin_riego.set()
-                            else:
-                                mensaje = datos.get("msg")
-                                ws_id = datos.get("ws_id")
-                                print(f"\n>[RESPUESTA CENTRAL] {estado}: {mensaje} (Estación {ws_id})<")
-                                if estado == "APPROVED":
-                                    self.estacion = ws_id
-                                elif estado in ["FINISHED", "DENIED"]:
-                                    self.estacion = None
-                                    self.evento_fin_riego.set()
-                    elif topic == 'wm-telemetry-fo':
-                        if datos.get("operator_id") == self.operator_id and datos.get("ws_id") == self.estacion:
+                            elif estado == "FINISHED":
+                                self.estacion = None
+                                self.ignorar_telemetria = True
+                                self.evento_fin_riego.set()
+                    self.consumer.commit(message=msg, asynchronous=False)
+
+                elif topic == 'wm-telemetry-fo':
+                    if datos.get("operator_id") == self.operator_id and not self.ignorar_telemetria:
+                        ws_tel = datos.get("ws_id")
+                        if self.estacion is None:
+                            self.estacion = ws_tel
+                        if ws_tel == self.estacion:
                             caudal = datos.get("flow")
                             acumulado = datos.get("accumulated_volume")
                             print(f"[TELEMETRIA {self.estacion}] Regando... Caudal: {caudal}L/min | Total acumulado: {acumulado}L ")
+                    self.consumer.commit(message=msg, asynchronous=False)
         finally:
             if self.consumer:
                 self.consumer.close()
@@ -97,15 +123,37 @@ class WM_FO:
                     ws_id = input("Introduce el ID de la estación (ej. WS-01): \n").strip()
                     caudal_str = input("Introduce el caudal deseado en L/min (ej. 10.0): \n").strip()
                     duracion_str = input("Introduce la duración en segundos: \n").strip()
-                    if duracion_str.isdigit() and int(duracion_str) > 0 and caudal_str.replace('.', '', 1).isdigit() and float(caudal_str) > 0:
-                        self.solicitar_riego(ws_id, int(duracion_str), float(caudal_str))  
-                        self.evento_fin_riego.wait()
-                        self.evento_fin_riego.clear()
-                        time.sleep(0.5)
-                    else:
+                    try:
+                        caudal = float(caudal_str)
+                        duracion = int(duracion_str)
+                        if caudal <= 0 or duracion <= 0:
+                            raise ValueError
+                    except ValueError:
                         print("Duración o caudal inválidos. Deben ser números positivos.")
+                        continue
+
+                    self.ultimo_estado_respuesta = None
+                    self.ignorar_telemetria = False
+                    self.evento_respuesta_inicio.clear()
+                    self.evento_fin_riego.clear()
+                    self.solicitar_riego(ws_id, duracion, caudal)
+
+                    if not self.evento_respuesta_inicio.wait(timeout=5.0):
+                        print("[OPERARIO] Error: Imposible conectar con WM_Central (tiempo de espera agotado).")
+                        continue
+
+                    if self.ultimo_estado_respuesta == "APPROVED":
+                        if not self.evento_fin_riego.wait(timeout=duracion + 8.0):
+                            print("[OPERARIO] Aviso: WM_Central no ha enviado el resumen final aún (puede estar caída).")
+                            self.estacion = None
+                    time.sleep(0.5)
+
                 elif opcion == "2":
+                    self.evento_lista.clear()
                     self.listar_estaciones()
+                    if not self.evento_lista.wait(timeout=5.0):
+                        print("[OPERARIO] Error: Imposible conectar con WM_Central.")
+
                 elif opcion == "3":
                     print("Saliendo de la aplicación...")
                     self.running = False
@@ -117,6 +165,8 @@ class WM_FO:
                 self.running = False
         if self.producer:
             self.producer.flush()
+        if self.hilo_kafka:
+            self.hilo_kafka.join(timeout=2.0)
 
     def solicitar_riego(self, ws_id: str, duracion: int, caudal: float):
         peticion = {
