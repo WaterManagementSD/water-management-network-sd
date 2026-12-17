@@ -1,10 +1,5 @@
-protocol.py:
 - Cómo se calcula el LRC en python
-
-database.py:
 - Cómo inicio una conexión con sqlite3 además de poder ejecutar las sentencias y poder pasar variables a estas en python
-
-wm_central.py:
 - Cómo configuro los hilos para que el proceso no se quede bloqueado al cerrarlo con ctrl+C y finalice inmediatamente?
 - Una vez establecida una conexión por sockets, cómo hago para que el programa quede a la espera de recibir bytes?
 - Al reiniciar rápidamente tras pararlo, me sale el error "Address already in use". Que debo utilizar para que el puerto este disponible si reinicio rápido?
@@ -12,29 +7,20 @@ wm_central.py:
 - Mediante qué mecanismo deben conectarse api_central y central?
 wm_monitor.py:
 - Cómo establezco un timeout para un socket?
-
 wm_engine.py:
 - Dónde debería crear el hilo para escuchar al monitor y para el teclado?
 - Debo envolver la entrada de teclado input() con try-except? Qué tipo de excepción?
 - Qué debo modificar para que sea posible regar manualmente desde un menú en el engine?
-
-Dockerfile:
 - Cómo selecciono el directorio donde está el programa que debe ejecutarse en dockerfile?
-
-index.html:
 - Que paleta de colores piden en la práctica para usar en html en cada lugar
 - Que script debo utilizar para que aparezcan las estaciones
-
-Front:
 - Por qué una vez finalizado el riego siguen apareciendo los operarios en la web?
 - Cómo hago para que en la web, cada estación tenga un desplegable donde se muestre información más detallada?
-
-wm_w.py:
     ¿Qué formato tiene el JSON que devuelve openweather? Ponme un ejemplo y explícame cómo leer esos campos en Python
-Extras:
 - Porque no se abre la web si deberia estar conectada a docker
 - Como puedo hacer para agregar varios botones funcionales para poder regar, bloquear la estacion, quitar el bloqueo de la estación y cambiar el caudal. Que no se puedan activar cuando esta en modo desconectado ni en leak
 - Por qué al cerrar central y volverla a iniciar, si se estaba regando en una estación, aparece en estado disponible en la web?
-
-api_central.py
-- Qué mecanismo de comunicación es mejor usar entre central y api central? API_Rest?
+- Qué mecanismo de comunicación es mejor usar entre central y api central? API_Rest? Cómo lo implemento?
+- Qué debo modificar de la web para que en el desplegable salga la opción eliminar una estación registrada?
+- Modifica el estilo de la web para que quede más profesional.
+.Cómo adapto el compose.yml a la práctica 2?
