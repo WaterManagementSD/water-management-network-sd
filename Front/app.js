@@ -180,6 +180,34 @@ function details(){
   for(const [key,value] of fields){
     const row=node('div');row.append(node('dt',key),node('dd',value||'—'));dl.append(row);
   }
+  const items=[dl];
+
+  const revoke=node('button',w.active?'Revocar / Restaurar clave':'Sin clave simétrica activa','danger-btn');
+  revoke.type='button';
+  revoke.disabled=!w.active||!!errors.stations;
+  revoke.onclick=async()=>{
+    if(!confirm('¿Revocar la clave simétrica de '+w.id+'? La estación pasará a Fuera de servicio y deberá reautenticarse desde el Monitor.'))return;
+    revoke.disabled=true;
+    revoke.textContent='Revocando clave…';
+    try{
+      const response=await fetch('/api/action',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({ws_id:w.id,action:'REVOKE_KEY'}),
+        signal:AbortSignal.timeout(8000)
+      });
+      const result=await response.json();
+      eventLog(w.id+' · '+(result.msg||(response.ok?'Clave revocada.':'No se pudo revocar la clave.')));
+      alert(result.msg||(response.ok?'Clave revocada correctamente.':'No se pudo revocar la clave.'));
+      if(response.ok){refresh();return;}
+    }catch{
+      alert('No se pudo contactar con la central.');
+    }
+    revoke.disabled=!w.active;
+    revoke.textContent=w.active?'Revocar / Restaurar clave':'Sin clave simétrica activa';
+  };
+  items.push(revoke);
+
   if(w.status==='DISCONNECTED'){
     const del=node('button','Eliminar estación','danger-btn');
     del.type='button';
@@ -204,10 +232,9 @@ function details(){
       del.disabled=false;
       del.textContent='Eliminar estación';
     };
-    $('info').replaceChildren(dl,del);
-    return;
+    items.push(del);
   }
-  $('info').replaceChildren(dl);
+  $('info').replaceChildren(...items);
 }
 const actions={START:'Regar',STOP:'Bloquear',ACTIVATE:'Activar',SET_FLOW:'Caudal'};
 let action,submitted;
@@ -217,6 +244,7 @@ function blocked(w,key){
   if(w.weather?.alert&&['ACTIVATE','START'].includes(key))return 'Alerta meteorológica activa.';
   if(key==='START'&&w.status!=='AVAILABLE')return 'La estación debe estar disponible.';
   if(key==='ACTIVATE'&&w.status!=='OUT_OF_SERVICE')return 'Solo se puede activar una estación fuera de servicio.';
+  if(key==='ACTIVATE'&&!w.active)return 'Clave simétrica revocada. Reautentica desde el Monitor.';
   if(key==='STOP'&&!['AVAILABLE','LEAK','WATERING'].includes(w.status))return 'No se puede bloquear en este estado.';
   if(key==='SET_FLOW'&&w.status!=='WATERING')return 'El caudal se ajusta durante el riego.';
   return '';
